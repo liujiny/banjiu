@@ -1,0 +1,21 @@
+set(BANJIU_RECOMP_HOT_SRCS
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_00.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_01.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_02.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_03.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_04.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_05.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_06.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_07.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_08.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_hot_09.c"
+)
+set(BANJIU_RECOMP_COLD_SRCS
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_cold_00.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_cold_01.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_cold_02.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_cold_03.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_cold_04.c"
+    "${CMAKE_CURRENT_LIST_DIR}/funcs_cold_05.c"
+)
+set(BANJIU_RECOMP_JT_SRC "${CMAKE_CURRENT_LIST_DIR}/jump_table.c")

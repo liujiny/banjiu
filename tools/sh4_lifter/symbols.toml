@@ -1,0 +1,171 @@
+# Phase 0 Verified Symbol Table for Ikaruga (Dreamcast JP Retail T-38706M V1.002)
+# Source binary: 1ST_READ.BIN (1,027,892 bytes)
+# SHA-256: b3c9a2b98a4893a9de9436618c4bdeea3edaa9d774714ff05f8f47942ed855de
+
+[binary]
+title = "IKARUGA"
+product_number = "T38706M"
+version = "V1.002"
+base_addr = 0x8C010000
+size = 1027892
+end_addr = 0x8C10AF34
+sha256 = "b3c9a2b98a4893a9de9436618c4bdeea3edaa9d774714ff05f8f47942ed855de"
+has_overlays = false
+
+[sections]
+stack_bottom   = 0x8C00C000
+stack_top      = 0x8C00F000  # loaded from [0x8C0CCD7C]
+text_start     = 0x8C010000
+text_end       = 0x8C0CA2F4  # 762,612 bytes (576.6 KiB verified code + 63.3 KiB literal pools)
+rodata_start   = 0x8C0CA2F4
+rodata_end     = 0x8C10AF34
+bss_1b_start   = 0x8C10AF34
+bss_1b_end     = 0x8C124C40  # 105,740 bytes
+bss_4b_start   = 0x8C124C40
+bss_4b_end     = 0x8C1EA4F8  # 809,144 bytes
+sentinel_end   = 0x8C1EA520
+heap_start     = 0x8C1EA520  # 32-byte aligned -> 0x8C1EA520, size = 0x8D000000 - heap_start (~14.08 MiB)
+heap_end       = 0x8D000000
+
+[modules]
+crt0           = [0x8C010000, 0x8C010138] # syStartCw Ver 2.08
+ninja2         = [0x8C010138, 0x8C0347E0] # Ninja2 Ver 2.01.011
+kamui2         = [0x8C0347E0, 0x8C03C420] # kamui2 Ver 16,5,3,2
+kmdk           = [0x8C03C420, 0x8C03DC00] # KAMUI-Darkness Ver 1,5,1,2
+shinobi        = [0x8C03DC00, 0x8C04D000] # Shinobi 2.25, gdFs 2.03, pd 2.02, sy*, bu 2.13, BIOS wrappers
+aica_gdci_cvfs = [0x8C04D000, 0x8C04EC00] # AICA hw init, gdCi 1.03, cvFs 1.03, memcpy helpers
+sd2_manatee    = [0x8C04EC00, 0x8C056748] # sd2 for DC Ver 2.50.18 (MANATEE.DRV host driver)
+app_boot       = [0x8C056748, 0x8C056D00] # sbInitSystem, sound_init/exit, main()
+game_and_libc  = [0x8C056D00, 0x8C0CA2F4] # Treasure Ikaruga game logic + SH-4 runtime helpers
+
+# ---------------------------------------------------------------------------
+# Entry / Core System Flow
+# ---------------------------------------------------------------------------
+[symbols.entry]
+_start             = 0x8C010000
+_start_init_ram    = 0x8C010068
+_INITSCT           = 0x8C01009C
+sbInitSystem       = 0x8C056748
+sbExitSystem       = 0x8C05685C
+__init_ctors       = 0x8C0568DC
+sound_init         = 0x8C05695C
+sound_exit         = 0x8C0569D0
+main               = 0x8C056A20
+game_init          = 0x8C066160
+game_exit          = 0x8C066300
+game_main_frame    = 0x8C066B84
+game_state_var     = 0x8C15C564 # u8 state 0..12
+game_state_jtbl    = 0x8C066C0C # 13-entry state jump table
+file_load_alloc    = 0x8C0670F4 # loads file from GD-ROM (e.g. "MANATEE.DRV")
+
+# ---------------------------------------------------------------------------
+# Dreamcast BIOS Syscall Wrappers (0x8C0000B0..0x8C0000E0)
+# ---------------------------------------------------------------------------
+[symbols.bios]
+# BIOS_SYSINFO (0x8C0000B0)
+syBtSysInfo_init   = 0x8C04B6FC # R7=0 -> [0x8C0000B0]
+syBtSysInfo_icon   = 0x8C04B710 # R7=2 -> [0x8C0000B0]
+syBtSysInfo_id     = 0x8C04B724 # R7=3 -> [0x8C0000B0]
+
+# BIOS_FONT (0x8C0000B4)
+syBtFnt_rom_addr   = 0x8C04B150 # -> [0x8C0000B4]
+syBtFnt_lock       = 0x8C04B164 # -> [0x8C0000B4]
+syBtFnt_unlock     = 0x8C04B178 # -> [0x8C0000B4]
+
+# BIOS_FLASHROM (0x8C0000B8)
+syFlash_info       = 0x8C04B738 # R7=0 -> [0x8C0000B8]
+syFlash_read       = 0x8C04B74C # R7=1 -> [0x8C0000B8]
+syFlash_write      = 0x8C04B760 # R7=2 -> [0x8C0000B8]
+syFlash_delete     = 0x8C04B774 # R7=3 -> [0x8C0000B8]
+
+# BIOS_GDROM (0x8C0000BC), R6=0, R7=0..10 and R6=-1, R7=0..1
+gdGdcReqCmd        = 0x8C04B5F8 # R6=0, R7=0
+gdGdcGetCmdStat    = 0x8C04B60C # R6=0, R7=1
+gdGdcExecServer    = 0x8C04B620 # R6=0, R7=2
+gdGdcInitSystem    = 0x8C04B634 # R6=0, R7=3
+gdGdcGetDrvStat    = 0x8C04B648 # R6=0, R7=4
+gdGdcG1DmaEnd      = 0x8C04B65C # R6=0, R7=5
+gdGdcReqDmaTrans   = 0x8C04B670 # R6=0, R7=6
+gdGdcCheckDmaTrans = 0x8C04B684 # R6=0, R7=7
+gdGdcReadAbort     = 0x8C04B698 # R6=0, R7=8
+gdGdcReset         = 0x8C04B6AC # R6=0, R7=9
+gdGdcChangeDataType = 0x8C04B6C0 # R6=0, R7=10
+gdGdcMisc0         = 0x8C04B6D6 # R6=-1, R7=0
+gdGdcMisc1         = 0x8C04B6EA # R6=-1, R7=1
+
+# BIOS_RESET / MISC (0x8C0000E0)
+syBtExit_menu      = 0x8C04C2A4 # R4=3 -> [0x8C0000E0]
+syBtExit_reboot    = 0x8C04C2B2 # R4=1 -> [0x8C0000E0]
+syBtExit_cdplayer  = 0x8C04C2BA # R4=2 -> [0x8C0000E0]
+syBtExit_entry     = 0x8C04C280
+
+# ---------------------------------------------------------------------------
+# Shinobi OS / Filesystem / Input / VMU Backup
+# ---------------------------------------------------------------------------
+[symbols.shinobi]
+gdFsInit               = 0x8C03FB5A
+gdFs_handle_op         = 0x8C040EF0
+pdInit                 = 0x8C041730
+pdCheckSoftReset       = 0x8C04196A
+pdInitPeripheral       = 0x8C041988
+pdExecPeripheralServer = 0x8C041EC8
+pdGetPeripheral        = 0x8C042016 # returns 0x8C10EE80 + port * 52
+pd_peripheral_array    = 0x8C10EE80 # PDS_PERIPHERAL[24], 52 bytes each
+syMallocInit           = 0x8C043EE4
+syMalloc               = 0x8C043FB2
+syFree                 = 0x8C044080
+syRtcInit              = 0x8C04460C
+syIntInit              = 0x8C045A8C
+pdGetPeripheralInfo    = 0x8C046EA4 # returns 0x8C110984 + port * 24
+buInit                 = 0x8C04C020
+buExit                 = 0x8C04C036
+syChainInit            = 0x8C04C89E
+syHwInit               = 0x8C04D104
+syHwInit2              = 0x8C04D158
+cvFsInit               = 0x8C04E824
+memcpy32_words         = 0x8C04E998 # (R4=dst, R5=src, R6=u32_count)
+memcpy8_bytes          = 0x8C04E9B8 # (R4=dst, R5=src, R6=byte_count)
+
+# ---------------------------------------------------------------------------
+# Ninja2 / Kamui2 Graphics
+# ---------------------------------------------------------------------------
+[symbols.graphics]
+njSetBackColor         = 0x8C010614
+njPreInit              = 0x8C01098A
+njInitSystem           = 0x8C0109DE # (mode=0x80000038, frame=0, count=1)
+njInitVertexBuffer     = 0x8C010F28 # configures Kamui2 pass/list buffers
+njCalcVertexBufferSize = 0x8C011132
+njExitSystem           = 0x8C011216
+njWaitVSync            = 0x8C011272 # jumps to Kamui2 Flip/WaitVSync 0x8C037080
+njInitTexture          = 0x8C014114
+njExitTexture          = 0x8C01412C
+njPushMatrix           = 0x8C01426C
+njPopMatrix            = 0x8C01429C
+njInitMatrix           = 0x8C014764 # (stack_ptr, depth=32)
+njCalcPoint_ftrv       = 0x8C0155F0
+njInit3D               = 0x8C02F5B4 # (vbuf_ptr, count=4096)
+kmFlipFrameBuffer      = 0x8C037080
+
+# ---------------------------------------------------------------------------
+# SD2 / Manatee Audio Host API
+# ---------------------------------------------------------------------------
+[symbols.audio]
+sdLibInit              = 0x8C04F5B0
+sdDrvInit2             = 0x8C04F674
+sdDrvExit              = 0x8C04F788
+sdDrvDownload          = 0x8C050434 # transfers MANATEE.DRV -> AICA RAM 0xA0800000
+sdSysShutdown1         = 0x8C0507AC
+sdSysShutdown2         = 0x8C050960
+sdSysShutdown3         = 0x8C051FC8
+sdSysShutdown4         = 0x8C0533B8
+sdSysShutdown5         = 0x8C054AFC
+sdDrvInit3             = 0x8C055DCC
+sdSysShutdown6         = 0x8C056060
+
+# ---------------------------------------------------------------------------
+# SH-4 Compiler / Libc Hot Helpers
+# ---------------------------------------------------------------------------
+[symbols.libc]
+strcpy_sh4             = 0x8C0645D8
+__sdivsi3              = 0x8C0645E8
+__udivsi3              = 0x8C064690

@@ -1,0 +1,47 @@
+# Build outputs & binaries
+build_pc/
+build_xbox/
+out/
+training/
+results-*/
+local*/
+SIMULATED-ONLY-*/
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.xbe
+*.pdb
+*.ilk
+*.map
+*.ll
+*.profraw
+*.profdata
+
+# Game assets, ROMs, dumps & traces
+assets/
+data/
+extracted/
+traces/
+*.gdi
+*.gdp
+*.bin
+*.iso
+*.cdi
+*.7z
+*.adx
+*.sfd
+*.pvr
+*.vmu
+*.pad
+*.hash
+
+# Python & Editors
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.vscode/
+.idea/
+*.swp

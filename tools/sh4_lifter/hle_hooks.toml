@@ -1,0 +1,78 @@
+# HLE Hook & Interception Boundaries for Phase 1+ Static Recompilation
+# Strategy:
+#   - Let Ninja2 / Kamui2 / Shinobi logic execute natively as recompiled SH-4 C code
+#     so game state, matrix math, and TA Store Queue packets are 100% authentic.
+#   - Intercept at clean hardware/BIOS boundaries + high-level peripheral/audio/libc hooks.
+
+[strategy]
+graphics_bridge = "store_queue_and_pvr2_mmio"  # Intercept SQ -> 0x10000000 TA FIFO + 0xA05F8000 PVR2 + VRAM
+gdrom_hle       = "bios_gdrom_syscall"         # Intercept BIOS vector 0x8C0000BC (13 functions) -> host filesystem/GDI
+maple_hle       = "peripheral_and_maple_dma"   # Intercept Maple DMA (0xA05F6C00) or pdExecPeripheralServer/pdGetPeripheral
+vmu_hle         = "maple_vmu_block_io"         # Virtual 128 KiB VMU file backed by host / E:\UDATA\54520001\vmu_a1.bin
+audio_hle       = "aica_manatee_or_sd2"        # Phase 1: stub AICA mailbox/ARM7 ready; Phase 2: lightweight ARM7/AICA or SD2 HLE
+
+[[hooks]]
+name = "bios_sysinfo"
+vector = 0x8C0000B0
+mode = "bios_vector"
+handler = "hle_bios_sysinfo"
+
+[[hooks]]
+name = "bios_font"
+vector = 0x8C0000B4
+mode = "bios_vector"
+handler = "hle_bios_font"
+
+[[hooks]]
+name = "bios_flashrom"
+vector = 0x8C0000B8
+mode = "bios_vector"
+handler = "hle_bios_flashrom"
+
+[[hooks]]
+name = "bios_gdrom"
+vector = 0x8C0000BC
+mode = "bios_vector"
+handler = "hle_bios_gdrom"
+
+[[hooks]]
+name = "bios_misc"
+vector = 0x8C0000C0
+mode = "bios_vector"
+handler = "hle_bios_misc"
+
+[[hooks]]
+name = "bios_reset"
+vector = 0x8C0000E0
+mode = "bios_vector"
+handler = "hle_bios_reset"
+
+[[hooks]]
+name = "memcpy32_words"
+addr = 0x8C04E998
+mode = "native_fastpath"
+handler = "hle_memcpy32_words"
+
+[[hooks]]
+name = "memcpy8_bytes"
+addr = 0x8C04E9B8
+mode = "native_fastpath"
+handler = "hle_memcpy8_bytes"
+
+[[hooks]]
+name = "strcpy_sh4"
+addr = 0x8C0645D8
+mode = "native_fastpath"
+handler = "hle_strcpy"
+
+[[hooks]]
+name = "__sdivsi3"
+addr = 0x8C0645E8
+mode = "native_fastpath"
+handler = "hle_sdivsi3"
+
+[[hooks]]
+name = "__udivsi3"
+addr = 0x8C064690
+mode = "native_fastpath"
+handler = "hle_udivsi3"
