@@ -8,6 +8,10 @@
 #include <xmmintrin.h>
 #endif
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#define __builtin_expect(x, v) (x)
+#endif
+
 static TAStats g_ta_stats;
 
 static PVR2RenderCallback g_render_cb = NULL;

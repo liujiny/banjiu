@@ -3,8 +3,8 @@
 Build OG Xbox `default.xbe` using Legacy XDK 5849.17 (VC7.1 CL.Exe / Link.Exe / imagebld.exe).
 
 Works directly from WSL2 (invoking Windows XDK executables via wslpath) or native Windows.
-Outputs `default.xbe` into `/mnt/d/banjiuwork/build_xbox/` (outside git repo) and reports
-exact PE/XBE section sizes for 64 MB retail Xbox memory budget verification.
+Outputs `default.xbe` into `build_xbox/` (or `--out` / `BANJIU_OUT`) and reports exact PE/XBE
+section sizes for 64 MB retail Xbox memory budget verification.
 """
 
 from __future__ import annotations
@@ -13,16 +13,18 @@ import argparse
 import concurrent.futures
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_XDK = Path("/mnt/d/Tools/ogxbox_legacy/XDK")
-DEFAULT_OUT = Path("/mnt/d/banjiuwork/build_xbox")
+DEFAULT_XDK = Path(os.environ.get("BANJIU_XDK", str(REPO_ROOT / "xdk")))
+DEFAULT_OUT = Path(os.environ.get("BANJIU_OUT", str(REPO_ROOT / "build_xbox")))
+DEFAULT_XBEPATCH = Path(os.environ["BANJIU_XBEPATCH"]) if os.environ.get("BANJIU_XBEPATCH") else None
 
 
 def to_win_path(p: Path) -> str:
@@ -87,6 +89,10 @@ def main() -> None:
                     help="Build the SH-4 dispatch and HLE unit with a host Clang C++ driver")
     ap.add_argument("--ta-clang", metavar="COMPILER",
                     help="Build the PowerVR tile accelerator unit with a host Clang C++ driver")
+    ap.add_argument("--asm-clang", metavar="COMPILER",
+                    help="Assemble platform/xbox/aica_spacer.S with a host Clang driver (auto-detected if omitted)")
+    ap.add_argument("--xbepatch", type=Path, default=DEFAULT_XBEPATCH,
+                    help="Optional path to retail Habibi xbepatch.exe (or set BANJIU_XBEPATCH)")
     ap.add_argument("--clang-profile", type=Path, metavar="PROFDATA",
                     help="Use a merged LLVM instruction profile for the units built with Clang")
     args = ap.parse_args()
@@ -152,6 +158,7 @@ def main() -> None:
         REPO_ROOT / "platform/xbox/video_xbox.c",
         REPO_ROOT / "platform/xbox/audio_xbox.c",
         REPO_ROOT / "platform/xbox/input_xbox.c",
+        REPO_ROOT / "platform/xbox/gd_prefetch_xbox.c",
         REPO_ROOT / "platform/xbox/main_xbox.c",
     ]
     hot_srcs = sorted(gen_dir.glob("funcs_hot_*.c"))
@@ -205,7 +212,7 @@ def main() -> None:
                 cmd.insert(1, "-DBANJIU_XBOX_PROF")
             if args.clang_profile:
                 cmd.insert(1, f"-fprofile-instr-use={args.clang_profile.resolve()}")
-            if src.name == "pvr2_ta.c":
+            if src.name in {"pvr2_ta.c", "sh4_recomp.c"}:
                 cmd.insert(1, "-fasm-blocks")
             result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             output = result.stdout.decode("utf-8", errors="replace")
@@ -234,6 +241,46 @@ def main() -> None:
     if failures:
         raise SystemExit(f"[XDK] {len(failures)} compilation failure(s)!")
 
+    # Assemble platform/xbox/aica_spacer.S (L2 cache-coloring lock) via Clang, or fall back to a VC7.1 stub
+    spacer_src = REPO_ROOT / "platform/xbox/aica_spacer.S"
+    spacer_obj = obj_dir / "aica_spacer.obj"
+    asm_clang: Optional[str] = args.asm_clang
+    if not asm_clang:
+        for cand in (args.aica_clang, args.guest_clang, args.ta_clang, "clang-21", "clang"):
+            if cand and shutil.which(cand):
+                asm_clang = cand
+                break
+    if spacer_src.is_file() and asm_clang:
+        asm_res = subprocess.run(
+            [asm_clang, "--target=i686-pc-windows-msvc", "-c", str(spacer_src), "-o", str(spacer_obj)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        asm_out = asm_res.stdout.decode("utf-8", errors="replace")
+        (log_dir / "aica_spacer.log").write_text(asm_out, encoding="utf-8")
+        if asm_res.returncode != 0:
+            print(f"[FAIL] aica_spacer.S:\n{asm_out}", flush=True)
+            raise SystemExit("[XDK] Failed to assemble aica_spacer.S!")
+    else:
+        stub_src = out_dir / "aica_spacer_stub.c"
+        stub_src.write_text(
+            'extern "C" void r95_spacer_keep(void) {}\n'
+            'extern "C" void r111_dz_keep(void) {}\n'
+            'extern "C" void r111_zzz_keep(void) {}\n'
+            'extern "C" const unsigned char r111_rdata_pad[1] = { 0 };\n',
+            encoding="ascii",
+        )
+        stub_rsp = log_dir / "aica_spacer_stub.rsp"
+        stub_rsp.write_text(
+            "\n".join(cold_flags + inc_flags + [f"/Fo{quote(to_win_path(spacer_obj))}", quote(to_win_path(stub_src))]) + "\n",
+            encoding="ascii",
+        )
+        stub_res = subprocess.run([str(cl_exe), "@" + to_win_path(stub_rsp)], capture_output=True)
+        stub_out = (stub_res.stdout + stub_res.stderr).decode("latin-1", errors="replace")
+        (log_dir / "aica_spacer_stub.log").write_text(stub_out, encoding="utf-8")
+        if stub_res.returncode != 0:
+            print(f"[FAIL] aica_spacer_stub.c:\n{stub_out}", flush=True)
+            raise SystemExit("[XDK] Failed to compile aica_spacer_stub.c!")
+
     # Link PE -> banjiu.exe
     exe_path = out_dir / "banjiu.exe"
     map_path = out_dir / "banjiu.map"
@@ -253,6 +300,7 @@ def main() -> None:
         f"/MAP:{quote(to_win_path(map_path))}",
         f"/LIBPATH:{quote(to_win_path(sdk / 'xbox/lib'))}",
     ]
+    link_flags.append(quote(to_win_path(spacer_obj)))
     for _, obj, _ in tasks:
         link_flags.append(quote(to_win_path(obj)))
     link_flags.extend([
@@ -298,8 +346,8 @@ def main() -> None:
         raise SystemExit("[XDK] imagebld failed!")
 
     # Optional retail Habibi XBE signature patch (for retail modded OG Xbox & xemu retail BIOS)
-    xbepatch = Path("/mnt/d/ogxbox/FinalBurnLegends/xbox/xbepatch.exe")
-    if xbepatch.is_file():
+    xbepatch = args.xbepatch
+    if xbepatch and xbepatch.is_file():
         bak = xbe_path.with_suffix(".bak")
         if bak.exists():
             bak.unlink()

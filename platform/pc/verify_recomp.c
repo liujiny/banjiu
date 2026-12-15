@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+unsigned batch_fast = 3u;
+
 static uint64_t fnv1a64(const uint8_t *buf, size_t len) {
     uint64_t h = 14695981039346656037ULL;
     for (size_t i = 0; i < len; ++i) {

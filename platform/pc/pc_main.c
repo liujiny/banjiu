@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+unsigned batch_fast = 3u;
+
 typedef struct ScriptEvent {
     uint32_t frame_start;
     uint32_t frame_end;

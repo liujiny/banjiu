@@ -9,10 +9,20 @@
 #include "video_xbox.h"
 #include "audio_xbox.h"
 #include "input_xbox.h"
+#include "gd_prefetch_xbox.h"
 #include <xtl.h>
 #include <conio.h>
 #include <stdio.h>
 #include <string.h>
+
+/* Enable all R113 fast runtime paths (bit0+bit1=3), with benchmark RGB readback (bit2=4) OFF */
+extern "C" unsigned batch_fast = 3u;
+
+/* Zero-cost stubs for benchmark timing hooks referenced by R113 pvr2_ta / sh4_recomp / video_xbox */
+extern "C" unsigned part_now(void) { return 0u; }
+extern "C" void part_end(unsigned kind, unsigned begin) { (void)kind; (void)begin; }
+
+extern void video_wave_budget(double ms);
 
 static HANDLE g_log_file = INVALID_HANDLE_VALUE;
 static char   g_save_dir[16] = "U:\\";
@@ -43,7 +53,7 @@ static void xbox_log_shutdown(void) {
     }
 }
 
-static void xbox_log(const char *fmt, ...) {
+void xbox_log(const char *fmt, ...) {
     char buf[512];
     va_list ap;
     va_start(ap, fmt);
@@ -55,8 +65,6 @@ static void xbox_log(const char *fmt, ...) {
     if (g_log_file != INVALID_HANDLE_VALUE && n > 0) {
         DWORD written = 0;
         WriteFile(g_log_file, buf, (DWORD)n, &written, NULL);
-        /* Avoid synchronous FlushFileBuffers() every 180 frames — prevents 15-40ms IDE HDD spikes!
-           xbox_log_shutdown() and banjiu_crash_filter() always flush cleanly on exit/crash. */
     }
 }
 
@@ -128,13 +136,9 @@ static void on_ta_render_xbox(const TAFrame *frame, void *ud) {
     QueryPerformanceCounter(&t0);
     video_xbox_render_frame(frame);
     QueryPerformanceCounter(&t1);
-    double total_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpc_freq.QuadPart;
-    double p_ms = video_xbox_get_last_present_ms();
-    if (p_ms > total_ms) p_ms = total_ms;
-    g_gpu_ms_accum += total_ms;
-    g_vsync_ms_accum += p_ms;
-    g_frame_draw_ms += (total_ms - p_ms);
-    g_frame_vsync_ms += p_ms;
+    double draw_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpc_freq.QuadPart;
+    g_gpu_ms_accum += draw_ms;
+    g_frame_draw_ms += draw_ms;
 }
 
 static void banjiu_run_body(void) {
@@ -154,7 +158,7 @@ static void banjiu_run_body(void) {
 
     MEMORYSTATUS ms;
     GlobalMemoryStatus(&ms);
-    xbox_log("[BANJIU] OG Xbox Boot: TotalRAM=%u MiB, FreeRAM=%u MiB, SaveDir=%s\n",
+    xbox_log("[BANJIU R113 Release] OG Xbox Boot: TotalRAM=%u MiB, FreeRAM=%u MiB, SaveDir=%s\n",
              (unsigned)(ms.dwTotalPhys / (1024u * 1024u)),
              (unsigned)(ms.dwAvailPhys / (1024u * 1024u)),
              g_save_dir);
@@ -165,6 +169,7 @@ static void banjiu_run_body(void) {
     bool prefer_720p = (ms.dwTotalPhys > (80u * 1024u * 1024u));
     if (!video_xbox_init(prefer_720p)) {
         xbox_log("[BANJIU] ERROR: video_xbox_init failed!\n");
+        input_xbox_shutdown();
         xbox_log_shutdown();
         XLaunchNewImage(NULL, NULL);
         return;
@@ -173,6 +178,7 @@ static void banjiu_run_body(void) {
     if (!dc_bus_init()) {
         xbox_log("[BANJIU] ERROR: dc_bus_init (26 MiB) OOM!\n");
         video_xbox_shutdown();
+        input_xbox_shutdown();
         xbox_log_shutdown();
         XLaunchNewImage(NULL, NULL);
         return;
@@ -181,7 +187,9 @@ static void banjiu_run_body(void) {
     g_dc_bus.vblank_insn_period = 3000000u;
     g_dc_bus.vsync_idle_skip_enabled = 1u;
     aica_audio_set_enabled(true);
-    audio_xbox_init();
+    if (!audio_xbox_init()) {
+        xbox_log("[BANJIU] WARNING: audio_xbox_init failed (continuing without audio output)\n");
+    }
 
     /* Mount VMU save in Xbox Title Save directory with FATX atomic flush + .bak backup */
     char vmu_path[64];
@@ -215,7 +223,13 @@ static void banjiu_run_body(void) {
     }
 
     if (!bin_path || !t3_path) {
-        xbox_log("[BANJIU] ERROR: Missing D:\\data\\1ST_READ.BIN or D:\\data\\track03.bin!\n");
+        xbox_log("[BANJIU] ERROR: Missing D:\\data\\1ST_READ.BIN or D:\\data\\ikaruga.gdp / track03.bin!\n");
+        hle_maple_shutdown();
+        audio_xbox_shutdown();
+        video_xbox_shutdown();
+        input_xbox_shutdown();
+        dc_bus_shutdown();
+        xbox_log_shutdown();
         Sleep(3000);
         XLaunchNewImage(NULL, NULL);
         return;
@@ -223,11 +237,23 @@ static void banjiu_run_body(void) {
 
     if (!dc_bus_load_binary(bin_path, 0x8C010000u)) {
         xbox_log("[BANJIU] ERROR: Failed loading %s\n", bin_path);
+        hle_maple_shutdown();
+        audio_xbox_shutdown();
+        video_xbox_shutdown();
+        input_xbox_shutdown();
+        dc_bus_shutdown();
+        xbox_log_shutdown();
         XLaunchNewImage(NULL, NULL);
         return;
     }
     if (!hle_bios_init(t3_path, 45000u, 2352u)) {
         xbox_log("[BANJIU] ERROR: Failed mounting %s\n", t3_path);
+        hle_maple_shutdown();
+        audio_xbox_shutdown();
+        video_xbox_shutdown();
+        input_xbox_shutdown();
+        dc_bus_shutdown();
+        xbox_log_shutdown();
         XLaunchNewImage(NULL, NULL);
         return;
     }
@@ -251,8 +277,6 @@ static void banjiu_run_body(void) {
     LARGE_INTEGER win_start;
     QueryPerformanceCounter(&win_start);
     uint8_t prev_state = 255u;
-    uint32_t prev_sr_cnt = 0u;
-    uint32_t no_sr_streak = 0u;
 
     while (!ctx.halted) {
         if (input_xbox_poll()) {
@@ -270,46 +294,39 @@ static void banjiu_run_body(void) {
         audio_xbox_step_frame();
         QueryPerformanceCounter(&t2);
 
+        /* Deferred Present overlaps GPU rendering with AICA audio generation */
+        video_xbox_present();
+        double p_ms = video_xbox_get_last_present_ms();
+        g_vsync_ms_accum += p_ms;
+        g_frame_vsync_ms = p_ms;
+
+        if (g_dc_bus.startrender_count) gd_prefetch_tick();
+
         uint8_t cur_state = g_dc_bus.ram[0x15C564u];
         if (cur_state != prev_state) {
             GlobalMemoryStatus(&ms);
-            xbox_log("[BANJIU] STATE %u->%u F=%u SR=%u PC=0x%08X Free=%.2fM Tex=%.2fM GD=%u ARM=%I64u\n",
+            xbox_log("[BANJIU] STATE %u->%u F=%u SR=%u PC=0x%08X Free=%.2fM Tex=%.2fM GD=%u\n",
                      prev_state, cur_state, g_dc_bus.frame_count, g_dc_bus.startrender_count, ctx.pc,
                      (double)ms.dwAvailPhys / (1024.0 * 1024.0),
                      (double)video_xbox_get_tex_mem_bytes() / (1024.0 * 1024.0),
-                     g_dc_bus.gd_read_calls, (unsigned long long)aica_audio_get_arm_insns());
-            if (g_log_file != INVALID_HANDLE_VALUE) FlushFileBuffers(g_log_file);
+                     g_dc_bus.gd_read_calls);
             prev_state = cur_state;
-        }
-        if (g_dc_bus.startrender_count == prev_sr_cnt) {
-            no_sr_streak++;
-            if (no_sr_streak == 20u || no_sr_streak == 60u || no_sr_streak == 180u) {
-                GlobalMemoryStatus(&ms);
-                xbox_log("[BANJIU] STALL(%u) F=%u SR=%u PC=0x%08X PR=0x%08X SR_r=0x%08X IST=0x%08X GD=%u ARM=%I64u Free=%.2fM Tex=%.2fM\n",
-                         no_sr_streak, g_dc_bus.frame_count, g_dc_bus.startrender_count, ctx.pc, ctx.pr,
-                         ctx.sr, g_dc_bus.sb_istnrm, g_dc_bus.gd_read_calls,
-                         (unsigned long long)aica_audio_get_arm_insns(),
-                         (double)ms.dwAvailPhys / (1024.0 * 1024.0),
-                         (double)video_xbox_get_tex_mem_bytes() / (1024.0 * 1024.0));
-                if (g_log_file != INVALID_HANDLE_VALUE) FlushFileBuffers(g_log_file);
-            }
-        } else {
-            prev_sr_cnt = g_dc_bus.startrender_count;
-            no_sr_streak = 0u;
         }
 
         double total_step_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpc_freq.QuadPart;
         double f_aud_ms  = (double)(t2.QuadPart - t1.QuadPart) * 1000.0 / (double)g_qpc_freq.QuadPart;
-        double f_cpu_ms  = total_step_ms - (g_frame_draw_ms + g_frame_vsync_ms);
+        double f_cpu_ms  = total_step_ms - g_frame_draw_ms;
         if (f_cpu_ms < 0.0) f_cpu_ms = 0.0;
-        double f_tot_ms  = total_step_ms + f_aud_ms;
-        video_xbox_set_warm_budget(f_tot_ms - g_frame_vsync_ms);
-        if (f_tot_ms > max_frame_ms) max_frame_ms = f_tot_ms;
-        if (f_cpu_ms > max_cpu_ms)   max_cpu_ms   = f_cpu_ms;
-        if (g_frame_draw_ms > max_draw_ms) max_draw_ms = g_frame_draw_ms;
-        if (f_aud_ms > max_aud_ms)   max_aud_ms   = f_aud_ms;
+        double f_work_ms = total_step_ms + f_aud_ms;
+        video_xbox_allow_warm(f_work_ms < 16.0);
+        video_wave_budget(f_work_ms);
 
-        cpu_ms_accum += total_step_ms;
+        if (f_work_ms > max_frame_ms) max_frame_ms = f_work_ms;
+        if (f_cpu_ms > max_cpu_ms)    max_cpu_ms   = f_cpu_ms;
+        if (g_frame_draw_ms > max_draw_ms) max_draw_ms = g_frame_draw_ms;
+        if (f_aud_ms > max_aud_ms)    max_aud_ms   = f_aud_ms;
+
+        cpu_ms_accum += f_cpu_ms;
         aud_ms_accum += f_aud_ms;
         win_frames++;
 
@@ -318,9 +335,8 @@ static void banjiu_run_body(void) {
             QueryPerformanceCounter(&now);
             double secs = (double)(now.QuadPart - win_start.QuadPart) / (double)g_qpc_freq.QuadPart;
             double fps = (secs > 0.001) ? ((double)win_frames / secs) : 0.0;
-            double avg_draw  = win_frames ? ((g_gpu_ms_accum - g_vsync_ms_accum) / (double)win_frames) : 0.0;
-            double avg_vsync = win_frames ? (g_vsync_ms_accum / (double)win_frames) : 0.0;
-            double avg_cpu   = win_frames ? ((cpu_ms_accum - g_gpu_ms_accum) / (double)win_frames) : 0.0;
+            double avg_draw  = win_frames ? (g_gpu_ms_accum / (double)win_frames) : 0.0;
+            double avg_cpu   = win_frames ? (cpu_ms_accum / (double)win_frames) : 0.0;
             double avg_aud   = win_frames ? (aud_ms_accum / (double)win_frames) : 0.0;
             double pk_f = max_frame_ms, pk_c = max_cpu_ms, pk_d = max_draw_ms, pk_a = max_aud_ms;
 
@@ -339,7 +355,6 @@ static void banjiu_run_body(void) {
             g_win_dropped_verts = 0;
 
             GlobalMemoryStatus(&ms);
-            const SH4RecompStats *rs = sh4_recomp_get_stats();
             xbox_log("[BANJIU] F=%u SR=%u FPS=%.1f (CPU=%.2f Draw=%.2f AUD=%.2f) Pk=%.1f(C=%.1f D=%.1f A=%.1f) Free=%.2fM Tex=%.2f/%.2fM(H:%u M:%u) Vmax=%u Drop=%u\n",
                      g_dc_bus.frame_count, g_dc_bus.startrender_count, fps, avg_cpu, avg_draw, avg_aud,
                      pk_f, pk_c, pk_d, pk_a,
@@ -348,34 +363,8 @@ static void banjiu_run_body(void) {
                      (double)video_xbox_get_tex_mem_limit() / (1024.0 * 1024.0),
                      video_xbox_get_tex_cache_hits(), video_xbox_get_tex_cache_misses(),
                      vmax, vdrop);
-            if (pk_f > 60.0 && g_log_file != INVALID_HANDLE_VALUE) {
-                FlushFileBuffers(g_log_file);
-            }
-#ifdef BANJIU_XBOX_PROF
-            {
-                static bool prof_dumped = false;
-                if (!prof_dumped && g_dc_bus.frame_count >= 3600u) {
-                    char ppath[64];
-                    _snprintf(ppath, sizeof(ppath) - 1, "%sprof.log", g_save_dir);
-                    ppath[sizeof(ppath) - 1] = '\0';
-                    sh4_recomp_dump_xbox_prof(ppath);
-                    xbox_log("[BANJIU] Dumped real-hardware RDTSC profile -> %s\n", ppath);
-                    prof_dumped = true;
-                }
-            }
-#endif
         }
     }
-
-#ifdef BANJIU_XBOX_PROF
-    {
-        char ppath[64];
-        _snprintf(ppath, sizeof(ppath) - 1, "%sprof.log", g_save_dir);
-        ppath[sizeof(ppath) - 1] = '\0';
-        sh4_recomp_dump_xbox_prof(ppath);
-        xbox_log("[BANJIU] Dumped real-hardware RDTSC profile on exit -> %s\n", ppath);
-    }
-#endif
 
     pvr2_ta_shutdown();
     audio_xbox_shutdown();

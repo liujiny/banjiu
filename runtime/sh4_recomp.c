@@ -17,6 +17,10 @@ extern unsigned batch_fast;
 #include <stdio.h>
 #include <string.h>
 
+#if !defined(_MSC_VER) && !defined(__forceinline)
+#define __forceinline inline __attribute__((always_inline))
+#endif
+
 static __forceinline uint8_t local46_r8(uint8_t *ram,unsigned a){
     uint8_t x;memcpy(&x,ram+(a-0x8c000000u),1);return x;
 }

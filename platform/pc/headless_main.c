@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+unsigned batch_fast = 3u;
+
 int main(int argc, char **argv) {
     const char *bin_path    = "/mnt/d/banjiuwork/extracted/1ST_READ.BIN";
     const char *track3_path = "/mnt/d/banjiuwork/gdi/Ikaruga (Japan) (Track 3).bin";

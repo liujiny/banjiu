@@ -1,14 +1,27 @@
+#if !defined(_XBOX) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "hle_bios.h"
 #include "sh4_mem.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _XBOX
+#include "gd_prefetch_xbox.h"
 #include <xtl.h>
 #endif
 
 #ifdef _XBOX
-static HANDLE   g_gd_handle = INVALID_HANDLE_VALUE;
+#define GD_READ_CACHE_BYTES (128u * 1024u)
+typedef struct GDReadCache {
+    uint64_t offset;
+    uint64_t stamp;
+    uint32_t valid;
+} GDReadCache;
+static HANDLE      g_gd_handle = INVALID_HANDLE_VALUE;
+static uint8_t    *g_gd_cache_buf = NULL;
+static uint64_t    g_gd_cache_clock = 0u;
+static GDReadCache g_gd_cache[1];
 #else
 static FILE    *g_gd_fp = NULL;
 #endif
@@ -62,6 +75,11 @@ bool hle_bios_init(const char *track3_bin_path, uint32_t track3_start_lba, uint3
     g_gdp1_extent_count = 0u;
 
 #ifdef _XBOX
+    free(g_gd_cache_buf);
+    g_gd_cache_buf = NULL;
+    g_gd_cache_clock = 0u;
+    memset(g_gd_cache, 0, sizeof(g_gd_cache));
+    gd_prefetch_close();
     if (g_gd_handle != INVALID_HANDLE_VALUE) { CloseHandle(g_gd_handle); g_gd_handle = INVALID_HANDLE_VALUE; }
     g_gd_handle = CreateFileA(track3_bin_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (g_gd_handle == INVALID_HANDLE_VALUE) {
@@ -87,6 +105,10 @@ bool hle_bios_init(const char *track3_bin_path, uint32_t track3_start_lba, uint3
             }
         }
         SetFilePointer(g_gd_handle, 0, NULL, FILE_BEGIN);
+    }
+    if (g_gdp1_mode) {
+        g_gd_cache_buf = (uint8_t *)malloc(GD_READ_CACHE_BYTES);
+        gd_prefetch_open(track3_bin_path);
     }
 #else
     if (g_gd_fp) { fclose(g_gd_fp); g_gd_fp = NULL; }
@@ -140,10 +162,15 @@ bool hle_bios_init(const char *track3_bin_path, uint32_t track3_start_lba, uint3
 
 void hle_bios_shutdown(void) {
 #ifdef _XBOX
+    gd_prefetch_close();
     if (g_gd_handle != INVALID_HANDLE_VALUE) {
         CloseHandle(g_gd_handle);
         g_gd_handle = INVALID_HANDLE_VALUE;
     }
+    free(g_gd_cache_buf);
+    g_gd_cache_buf = NULL;
+    g_gd_cache_clock = 0u;
+    memset(g_gd_cache, 0, sizeof(g_gd_cache));
 #else
     if (g_gd_fp) {
         fclose(g_gd_fp);
@@ -180,6 +207,51 @@ static uint32_t gdp1_find_span(uint32_t fad, uint32_t limit, uint64_t *out_off, 
     return limit;
 }
 
+#ifdef _XBOX
+static uint32_t gd_file_read_at(uint64_t offset, uint8_t *dst, uint32_t bytes) {
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    LONG lo = (LONG)(offset & 0xFFFFFFFFu);
+    LONG hi = (LONG)(offset >> 32);
+    DWORD nread = 0;
+    if (SetFilePointer(g_gd_handle, lo, &hi, FILE_BEGIN) != INVALID_SET_FILE_POINTER || GetLastError() == NO_ERROR) {
+        if (!ReadFile(g_gd_handle, dst, bytes, &nread, NULL)) {
+            nread = 0;
+        }
+    }
+    QueryPerformanceCounter(&t1);
+    gd_io_stats.physical_reads++;
+    gd_io_stats.physical_bytes += nread;
+    gd_io_stats.read_ticks += (uint64_t)(t1.QuadPart - t0.QuadPart);
+    return (uint32_t)nread;
+}
+
+static bool gd_read_file(uint64_t offset, uint8_t *dst, uint32_t bytes) {
+    if (gd_prefetch_copy(offset, dst, bytes)) return true;
+    if (!g_gd_cache_buf || bytes >= GD_READ_CACHE_BYTES * 2u) {
+        return gd_file_read_at(offset, dst, bytes) == bytes;
+    }
+    while (bytes > 0u) {
+        uint32_t within = (uint32_t)(offset & (GD_READ_CACHE_BYTES - 1u));
+        uint64_t base = offset - within;
+        GDReadCache *slot = &g_gd_cache[0];
+        if (!slot->valid || slot->offset != base) {
+            slot->valid = gd_file_read_at(base, g_gd_cache_buf, GD_READ_CACHE_BYTES);
+            slot->offset = base;
+        }
+        if (within >= slot->valid) return false;
+        uint32_t take = slot->valid - within;
+        if (take > bytes) take = bytes;
+        memcpy(dst, g_gd_cache_buf + within, take);
+        slot->stamp = ++g_gd_cache_clock;
+        offset += take;
+        dst += take;
+        bytes -= take;
+    }
+    return true;
+}
+#endif
+
 static bool gd_read_sectors(uint32_t start_fad, uint32_t count, uint32_t dst_addr) {
 #ifdef _XBOX
     if (g_gd_handle == INVALID_HANDLE_VALUE) return false;
@@ -213,13 +285,7 @@ static bool gd_read_sectors(uint32_t start_fad, uint32_t count, uint32_t dst_add
         }
         uint32_t bytes = sectors * 2048u;
 #ifdef _XBOX
-        LONG lo = (LONG)(fpos & 0xFFFFFFFFu);
-        LONG hi = (LONG)(fpos >> 32);
-        if (SetFilePointer(g_gd_handle, lo, &hi, FILE_BEGIN) == INVALID_SET_FILE_POINTER && GetLastError() != NO_ERROR) {
-            return false;
-        }
-        DWORD nread = 0;
-        if (!ReadFile(g_gd_handle, g_dc_bus.ram + dst_off, bytes, &nread, NULL) || nread != bytes) {
+        if (!gd_read_file(fpos, g_dc_bus.ram + dst_off, bytes)) {
             return false;
         }
 #else

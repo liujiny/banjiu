@@ -9,6 +9,8 @@
 #include <string.h>
 #include <time.h>
 
+unsigned batch_fast = 3u;
+
 static double now_sec(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);

@@ -22,6 +22,21 @@ extern unsigned batch_fast;
 #ifdef _MSC_VER
 #define AICA_NOINLINE __declspec(noinline)
 #define AICA_FORCEINLINE __forceinline
+#ifndef __clang__
+#define __builtin_expect(x, v) (x)
+static __forceinline int aica_ctz32(uint32_t x) {
+    int n = 0;
+    while ((x & 1u) == 0u && n < 32) { x >>= 1; ++n; }
+    return n;
+}
+static __forceinline int aica_popcount32(uint32_t x) {
+    x = x - ((x >> 1) & 0x55555555u);
+    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+    return (int)((((x + (x >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24);
+}
+#define __builtin_ctz(x) aica_ctz32((uint32_t)(x))
+#define __builtin_popcount(x) aica_popcount32((uint32_t)(x))
+#endif
 #else
 #define AICA_NOINLINE __attribute__((noinline))
 #define AICA_FORCEINLINE inline __attribute__((always_inline))
