@@ -3,7 +3,7 @@
 ## 1. 镜像与二进制核验
 
 * **源版本**：Dreamcast 日版零售镜像 `IKARUGA`（`T-38706M` / IP.BIN `T38706M` / `V1.002`）
-* **光盘内容**：共 737 个文件，合计 `36,924,977` 字节（35.21 MiB），完整元数据见 [disc_manifest.json](file:///home/humor/src/banjiu/docs/disc_manifest.json)。
+* **光盘内容**：共 737 个文件，合计 `36,924,977` 字节（35.21 MiB），完整元数据见 [disc_manifest.json](disc_manifest.json)。
 * **主可执行文件**：`1ST_READ.BIN`，`1,027,892` 字节，加载基址 `0x8C010000`，SHA-256 `b3c9a2b98a4893a9de9436618c4bdeea3edaa9d774714ff05f8f47942ed855de`。
 
 ## 2. Phase 0 三大关键架构结论
@@ -67,4 +67,4 @@ do {
 } while (!exit_flag || !ready_flag);
 ```
 
-完整符号定义见 [symbols.toml](file:///home/humor/src/banjiu/tools/sh4_lifter/symbols.toml)，HLE 钩子表见 [hle_hooks.toml](file:///home/humor/src/banjiu/tools/sh4_lifter/hle_hooks.toml)。
+完整符号定义见 [symbols.toml](../tools/sh4_lifter/symbols.toml)，HLE 钩子表见 [hle_hooks.toml](../tools/sh4_lifter/hle_hooks.toml)。

@@ -390,7 +390,7 @@ ikaruga-ogxbox/
 ## 10. 立项第一步执行清单
 
 1. 准备日版 Dreamcast《斑鸠》GDI 镜像并验证 `1ST_READ.BIN` 的 SHA256。
-   - 已核验本地 `D:\banjiuwork\Ikaruga (Japan).7z`。包内 GDI 的第三轨启动头标识为 `IKARUGA`，产品编号 `T38706M`，版本 `V1.002`。三条轨道的 SHA-1 均与参考记录一致。[Redump 轨道校验值](https://titlescreen.org/release/rdx1efwv/ikaruga)
+   - 已核验日版镜像归档 `Ikaruga (Japan).7z`。包内 GDI 的第三轨启动头标识为 `IKARUGA`，产品编号 `T38706M`，版本 `V1.002`。三条轨道的 SHA-1 均与参考记录一致。[Redump 轨道校验值](https://titlescreen.org/release/rdx1efwv/ikaruga)
    - 压缩包 SHA-256 为 `f58cd2beccca7443c5c6e6068dcfdc2acc35968bc866b4b548696a84282fc6fc`。
    - 镜像内 `1ST_READ.BIN` 共 1,027,892 字节，实测 SHA-256 为 `b3c9a2b98a4893a9de9436618c4bdeea3edaa9d774714ff05f8f47942ed855de`。
 2. 用 Ghidra 打开 `1ST_READ.BIN`（基址 `0x8C010000`），先确认三件事：

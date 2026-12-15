@@ -75,7 +75,7 @@
 
 已使用自研跨平台运行时（`banjiu_headless`：完整 SH-4 核心 + SH-4 MMU UTLB Store Queue + Holly IRL/DMA + GD-ROM/Maple/AICA HLE + TA 解析器）完成 **1,500 帧 / 4.97 亿条指令** 无头运行验证：
 
-* **运行稳定性**：`Halted=0`、`illegal=0`、`391` 次 GD-ROM 扇区读取、`1,327` 次 Maple DMA、`1,264` 次 `STARTRENDER`、`37,695` 个实测执行 PC、`1,299` 条实测间接跳转边（导出至 `/mnt/d/banjiuwork/trace_funcs.json` 与 `trace_indirect.json`）。
+* **运行稳定性**：`Halted=0`、`illegal=0`、`391` 次 GD-ROM 扇区读取、`1,327` 次 Maple DMA、`1,264` 次 `STARTRENDER`、`37,695` 个实测执行 PC、`1,299` 条实测间接跳转边（可由 `banjiu_headless --funcs-out / --ind-out` 导出为 `trace_funcs.json` 与 `trace_indirect.json`）。
 * **实测 TA 数据包统计（共 171,067 包）**：
   * `EndOfList`: 6,325（每帧严格关闭 5 个 TA 列表：`1,265 × 5 = 6,325`）
   * `Poly`: 22,766、`Sprite`: 11,394、`Vertex`: 73,612、`UserTileClip`: 18,990
