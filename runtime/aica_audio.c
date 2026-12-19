@@ -1203,7 +1203,7 @@ static inline uint32_t aica_reg_read32(uint32_t off) {
 
 static uint32_t g_arm_reg_writes = 0u;
 
-static void aica_reg_write32(uint32_t off, uint32_t val) {
+static AICA_NOINLINE void aica_reg_write32(uint32_t off, uint32_t val) {
     g_arm_reg_writes++;
     off &= 0x7FFCu;
     memcpy(g_aica_raw_regs + off, &val, 4);
@@ -3476,6 +3476,31 @@ static AICA_NOINLINE void arm_run_chunk(void) {
 
 }
 
+/* A timer can be reloaded several times per mixer block. Service each
+ * enabled overflow before advancing the remaining 44.1 kHz ticks, so the
+ * ARM driver can acknowledge the pending bit and change the next deadline. */
+static void aica_run_sound_cpu(uint32_t ticks) {
+    bool ran = false;
+    while (ticks) {
+        uint32_t step = ticks;
+        uint32_t enabled = (g_scieb & ~g_scipd) >> 6;
+        if (g_arm.running) {
+            for (unsigned t = 0; t < 3; ++t) {
+                if (!(enabled & (1u << t))) continue;
+                uint32_t until = ((256u - g_tim_cnt[t]) << g_tim_ctl[t]) - g_tim_presc[t];
+                if (until < step) step = until;
+            }
+        }
+        aica_step_timers_block(step);
+        ticks -= step;
+        /* Keep the usual background slice when no timer fired. */
+        if (g_arm.running && (g_intreq || !ran)) {
+            arm_run_chunk();
+            ran = true;
+        }
+    }
+}
+
 void aica_audio_generate_samples(int16_t *out_stereo, uint32_t num_frames) {
     g_arm_blk_ok[0] = 0u; g_arm_blk_ok[1] = 0u; g_arm_blk_ok[2] = 0u; g_arm_blk_ok[3] = 0u;
     if (!g_aica_enabled || !g_dc_bus.aica_ram) {
@@ -3499,9 +3524,7 @@ void aica_audio_generate_samples(int16_t *out_stereo, uint32_t num_frames) {
         uint32_t chunk = num_frames - pos;
         if (chunk > max_chunk) chunk = max_chunk;
 
-        aica_step_timers_block(chunk << AICA_RATE_SHIFT);
-
-        if (g_arm.running) arm_run_chunk();
+        aica_run_sound_cpu(chunk << AICA_RATE_SHIFT);
 
         memset(mix_l, 0, chunk * sizeof(int32_t));
         memset(mix_r, 0, chunk * sizeof(int32_t));
