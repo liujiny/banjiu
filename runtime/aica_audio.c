@@ -1988,7 +1988,50 @@ extern "C" void r111_dz_keep(void);
 extern "C" void r111_zzz_keep(void);
 extern "C" const unsigned char r111_rdata_pad[];
 #endif
+/* The ARM driver uses sparse byte PCs. Assign dense switch IDs once,
+ * keeping opcode validation in each block and zero for interpreter fallback. */
+#define ARM_NATIVE_PCS(X) \
+    X(28) X(404) X(448) X(452) X(472) X(476) X(580) X(600) \
+    X(716) X(828) X(2024) X(2128) X(2364) X(2384) X(2400) X(2408) \
+    X(2416) X(2424) X(2448) X(2484) X(2512) X(2752) X(2756) X(2828) \
+    X(2856) X(2948) X(2960) X(2972) X(2984) X(3016) X(3068) X(3424) \
+    X(3428) X(3432) X(3496) X(3500) X(3504) X(3508) X(3512) X(3516) \
+    X(3520) X(3524) X(3528) X(3536) X(3560) X(3564) X(3576) X(3692) \
+    X(3696) X(3708) X(3712) X(3716) X(3732) X(3748) X(3800) X(3816) \
+    X(3876) X(3892) X(3908) X(3920) X(3936) X(3948) X(4004) X(4480) \
+    X(5068) X(5540) X(5620) X(5676) X(5760) X(5772) X(5792) X(5864) \
+    X(5908) X(5916) X(5920) X(5928) X(5944) X(5960) X(6020) X(6112) \
+    X(6124) X(6616) X(7264) X(7360) X(7440) X(7452) X(7456) X(7496) \
+    X(8416) X(8484) X(8500) X(8560) X(9704) X(9716) X(9848) X(24056) \
+    X(24068) X(24148) X(27012) X(27024) X(27036) X(27044) X(27088) X(27100) \
+    X(27116) X(27120) X(27132) X(27148) X(27176) X(27180) X(27192) X(27300) \
+    X(27312) X(27400) X(27404) X(27504) X(27516) X(27524) X(27532) X(27540) \
+    X(27720) X(29428) X(29456) X(29464) X(29556) X(30348) X(36252) X(36372) \
+    X(36376) X(36400)
+#define ARM_ID(pc) ARM_PC_##pc,
+enum { ARM_INTERPRET = 0, ARM_NATIVE_PCS(ARM_ID) ARM_NATIVE_END };
+#undef ARM_ID
+#define ARM_ADDR(pc) pc,
+static const uint16_t kArmEntryPCs[] = { ARM_NATIVE_PCS(ARM_ADDR) };
+#undef ARM_ADDR
+#undef ARM_NATIVE_PCS
+static uint8_t g_arm_dispatch[sizeof(kArmNativeCodeMask) * 8u];
+typedef char ArmIDsFitByte[(ARM_NATIVE_END <= 256) ? 1 : -1];
+
+#ifdef _XBOX
+#pragma code_seg(".text$zz")
+#endif
+static AICA_NOINLINE void arm_init_dispatch(void) {
+    for (unsigned i = 0; i < ARM_NATIVE_END - 1u; ++i)
+        if ((kArmEntryPCs[i] >> 2) < sizeof(g_arm_dispatch))
+            g_arm_dispatch[kArmEntryPCs[i] >> 2] = (uint8_t)(i + 1u);
+}
+
+#ifdef _XBOX
+#pragma code_seg(".text$d")
+#endif
 void aica_audio_init(void) {
+    arm_init_dispatch();
 #ifdef _XBOX
     r95_spacer_keep();
     r111_dz_keep();
@@ -2158,32 +2201,46 @@ static const uint32_t kArm111NoteWords[195] = {
 };
 static AICA_NOINLINE unsigned arm_noteon111(uint32_t p, unsigned room, uint32_t *last);
 
+/* The fused loops check alignment and the 0x10000..ARAM end range
+ * before entry. These records cannot overlap native driver code or MMIO. */
+static AICA_FORCEINLINE uint32_t arm_record_load(uint32_t addr) {
+    uint32_t v;
+    memcpy(&v, g_dc_bus.aica_ram + addr, 4);
+    return v;
+}
+
+static AICA_FORCEINLINE void arm_record_store(uint32_t addr, uint32_t v) {
+    ++g_arm_mem_writes;
+    memcpy(g_dc_bus.aica_ram + addr, &v, 4);
+}
+
 static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *last) {
     const uint32_t *words=(const uint32_t*)g_dc_bus.aica_ram;
     if(g_intreq && !(g_arm.cpsr & CPSR_F))return 0;
-    switch(p) {
-    case 452u:
+    if ((p & 3u) || (p >> 2) >= sizeof(g_arm_dispatch)) return 0;
+    switch(g_arm_dispatch[p >> 2]) {
+    case ARM_PC_452:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<0))) { if(words[113]!=0xE31900FFu || words[114]!=0x0A000002u)return 0; g_arm_blk_ok[0] |= (1u<<0); }
         *last=456u; g_arm.insns+=2u; g_arm.r[15]=460u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE31900FFu,460u,&c); uint32_t z=g_arm.r[9]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=472u; }
         return 2u;
-    case 476u:
+    case ARM_PC_476:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<1))) { if(words[119]!=0xE31900FFu || words[120]!=0x0AFFFFEBu)return 0; g_arm_blk_ok[0] |= (1u<<1); }
         *last=480u; g_arm.insns+=2u; g_arm.r[15]=484u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE31900FFu,484u,&c); uint32_t z=g_arm.r[9]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=404u; }
         return 2u;
-    case 580u:
+    case ARM_PC_580:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<2))) { if(words[145]!=0xE24EE004u || words[146]!=0xE28FDF57u)return 0; g_arm_blk_ok[0] |= (1u<<2); }
         *last=584u; g_arm.insns+=2u; g_arm.r[15]=588u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE24EE004u,588u,&c); uint32_t z=arm_sub_flags(g_arm.r[14],b,1u,0); g_arm.r[14]=z; }
         { uint32_t c=0u,b=arm_barrel_shift(0xE28FDF57u,592u,&c); uint32_t z=arm_add_flags(592u,b,0u,0); g_arm.r[13]=z; }
         return 2u;
-    case 600u:
+    case ARM_PC_600:
         if(room<5u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<3))) { if(words[150]!=0xE598A000u || words[151]!=0xE20AA007u || words[152]!=0xE1A0A10Au || words[153]!=0xE28F8004u || words[154]!=0xE088800Au)return 0; g_arm_blk_ok[0] |= (1u<<3); }
         *last=616u; g_arm.insns+=5u; g_arm.r[15]=620u;
@@ -2193,7 +2250,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE28F8004u,620u,&c); uint32_t z=arm_add_flags(620u,b,0u,0); g_arm.r[8]=z; }
         { uint32_t c=0u,b=arm_barrel_shift(0xE088800Au,624u,&c); uint32_t z=arm_add_flags(g_arm.r[8],b,0u,0); g_arm.r[8]=z; }
         return 5u;
-    case 716u:
+    case ARM_PC_716:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<4))) { if(words[179]!=0xE5D89000u || words[180]!=0xE2899001u || words[181]!=0xE2199003u || words[182]!=0xE5C89000u)return 0; g_arm_blk_ok[0] |= (1u<<4); }
         *last=728u; g_arm.insns+=4u; g_arm.r[15]=732u;
@@ -2202,14 +2259,14 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2199003u,732u,&c); uint32_t z=g_arm.r[9]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[9]=z; }
         { uint32_t ea=(g_arm.r[8] + 0u),addr=ea; arm_write8(addr,(uint8_t)g_arm.r[9]);  }
         return 4u;
-    case 828u:
+    case ARM_PC_828:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<5))) { if(words[207]!=0xE3A09001u || words[208]!=0xE5889000u)return 0; g_arm_blk_ok[0] |= (1u<<5); }
         *last=832u; g_arm.insns+=2u; g_arm.r[15]=836u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE3A09001u,836u,&c); uint32_t z=b; g_arm.r[9]=z; }
         { uint32_t ea=(g_arm.r[8] + 0u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[9]);  }
         return 2u;
-    case 2384u:
+    case ARM_PC_2384:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<6))) { if(words[596]!=0xE5D22000u || words[597]!=0xE0823001u || words[598]!=0xE1500003u || words[599]!=0x5A000039u)return 0; g_arm_blk_ok[0] |= (1u<<6); }
         *last=2396u; g_arm.insns+=4u; g_arm.r[15]=2400u;
@@ -2218,21 +2275,21 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE1500003u,2400u,&c); uint32_t z=arm_sub_flags(g_arm.r[0],b,1u,1); (void)z; }
         if(arm_cond_ok(5u)) { g_arm.r[15]=2632u; }
         return 4u;
-    case 2400u:
+    case ARM_PC_2400:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<7))) { if(words[600]!=0xE1500001u || words[601]!=0x5A000019u)return 0; g_arm_blk_ok[0] |= (1u<<7); }
         *last=2404u; g_arm.insns+=2u; g_arm.r[15]=2408u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE1500001u,2408u,&c); uint32_t z=arm_sub_flags(g_arm.r[0],b,1u,1); (void)z; }
         if(arm_cond_ok(5u)) { g_arm.r[15]=2512u; }
         return 2u;
-    case 2408u:
+    case ARM_PC_2408:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<8))) { if(words[602]!=0xE3A01040u || words[603]!=0xE3A02801u)return 0; g_arm_blk_ok[0] |= (1u<<8); }
         *last=2412u; g_arm.insns+=2u; g_arm.r[15]=2416u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE3A01040u,2416u,&c); uint32_t z=b; g_arm.r[1]=z; }
         { uint32_t c=0u,b=arm_barrel_shift(0xE3A02801u,2420u,&c); uint32_t z=b; g_arm.r[2]=z; }
         return 2u;
-    case 2424u:
+    case ARM_PC_2424:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<9))) { if(words[606]!=0xE5980000u || words[607]!=0xE2104902u || words[608]!=0x0A000002u)return 0; g_arm_blk_ok[0] |= (1u<<9); }
         *last=2432u; g_arm.insns+=3u; g_arm.r[15]=2436u;
@@ -2240,7 +2297,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2104902u,2436u,&c); uint32_t z=g_arm.r[0]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[4]=z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=2448u; }
         return 3u;
-    case 2448u:
+    case ARM_PC_2448:
         if(room<9u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<10))) { if(words[612]!=0xE1A036A0u || words[613]!=0xE3100C1Fu || words[614]!=0x13A000FFu || words[615]!=0xE20000FFu || words[616]!=0xE22000FFu || words[617]!=0xE2033003u || words[618]!=0xE2333003u || words[619]!=0x13A000FFu || words[620]!=0xE5C50003u)return 0; g_arm_blk_ok[0] |= (1u<<10); }
         *last=2480u; g_arm.insns+=9u; g_arm.r[15]=2484u;
@@ -2254,21 +2311,21 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         if(arm_cond_ok(1u)) { uint32_t c=0u,b=arm_barrel_shift(0x13A000FFu,2484u,&c); uint32_t z=b; g_arm.r[0]=z; }
         { uint32_t ea=(g_arm.r[5] + 3u),addr=ea; arm_write8(addr,(uint8_t)g_arm.r[0]);  }
         return 9u;
-    case 2484u:
+    case ARM_PC_2484:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<11))) { if(words[621]!=0xE5950000u || words[622]!=0xE3D00000u)return 0; g_arm_blk_ok[0] |= (1u<<11); }
         *last=2488u; g_arm.insns+=2u; g_arm.r[15]=2492u;
         { uint32_t ea=(g_arm.r[5] + 0u),addr=ea; g_arm.r[0]=arm_read32(addr); }
         { uint32_t c=0u,b=arm_barrel_shift(0xE3D00000u,2496u,&c); uint32_t z=g_arm.r[0]&~b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[0]=z; }
         return 2u;
-    case 2756u:
+    case ARM_PC_2756:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<12))) { if(words[689]!=0xE2811001u || words[690]!=0xE201103Fu)return 0; g_arm_blk_ok[0] |= (1u<<12); }
         *last=2760u; g_arm.insns+=2u; g_arm.r[15]=2764u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE2811001u,2764u,&c); uint32_t z=arm_add_flags(g_arm.r[1],b,0u,0); g_arm.r[1]=z; }
         { uint32_t c=0u,b=arm_barrel_shift(0xE201103Fu,2768u,&c); uint32_t z=g_arm.r[1]&b; g_arm.r[1]=z; }
         return 2u;
-    case 2828u:
+    case ARM_PC_2828:
         if(room>=10u && ((g_arm_blk_ok[1] & (1u<<26)) || ((words[707]==0xE5D03000u && words[708]==0xE31300FFu && words[709]==0x0A000003u &&
            words[710]==0xE3C33080u && words[711]==0xE7D14003u && words[712]==0xE2844001u && words[713]==0xE7C14003u &&
            words[714]==0xE2800001u && words[715]==0xE2522001u && words[716]==0x1AFFFFF5u) && ((g_arm_blk_ok[1] |= (1u<<26)), 1)))){
@@ -2320,7 +2377,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE31300FFu,2840u,&c); uint32_t z=g_arm.r[3]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=2856u; }
         return 3u;
-    case 2856u:
+    case ARM_PC_2856:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<14))) { if(words[714]!=0xE2800001u || words[715]!=0xE2522001u || words[716]!=0x1AFFFFF5u)return 0; g_arm_blk_ok[0] |= (1u<<14); }
         *last=2864u; g_arm.insns+=3u; g_arm.r[15]=2868u;
@@ -2328,7 +2385,43 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2522001u,2868u,&c); uint32_t z=arm_sub_flags(g_arm.r[2],b,1u,1); g_arm.r[2]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=2828u; }
         return 3u;
-    case 2948u:
+    case ARM_PC_2948:
+        /* The common active voice path tests status, link and bit 5.
+         * Keep r0/r1 from the last active voice across empty entries. */
+        if (room >= 7u && (g_arm_blk_ok[1] & (1u << 28)) &&
+            (g_arm_blk_ok[0] & 0xd0000u) == 0xd0000u) {
+            unsigned done = 0;
+            uint32_t ptr = g_arm.r[5], count = g_arm.r[10];
+            while (room - done >= 7u && ptr >= 0x10000u && ptr <= DC_AICA_RAM_SIZE - 64u && !(ptr & 3u)) {
+                uint32_t flags = arm_read8(ptr);
+                if (flags) {
+                    if (room - done < 16u || (flags & 0x20u) || arm_record_load(ptr + 56u)) break;
+                    if (flags & 0xc0u) {
+                        if (room - done < 19u || !(g_arm_blk_ok[0] & (1u << 17))) break;
+                        g_arm.r[0] = arm_record_load(ptr + 60u) + 1u;
+                        arm_record_store(ptr + 60u, g_arm.r[0]);
+                        done += 3u;
+                    } else {
+                        g_arm.r[0] = flags;
+                    }
+                    g_arm.r[1] = flags;
+                    done += 9u;
+                }
+                g_arm.r[2] = flags;
+                done += 7u;
+                ptr += 64u;
+                if (!--count) break;
+            }
+            if (done) {
+                g_arm.r[8] += (ptr - g_arm.r[5]) * 2u;
+                g_arm.r[5] = ptr;
+                g_arm.r[10] = arm_sub_flags(count + 1u, 1u, 1u, true);
+                g_arm.r[15] = count ? 2948u : 3084u;
+                *last = 3080u;
+                g_arm.insns += done;
+                return done;
+            }
+        }
         if(room>=7u && ((g_arm_blk_ok[1] & (1u<<28)) || ((words[737]==0xE5D52000u && words[738]==0xE31200FFu && words[739]==0x0A00001Au && words[767]==0xE2855040u && words[768]==0xE2888080u && words[769]==0xE25AA001u && words[770]==0x1AFFFFDDu) && ((g_arm_blk_ok[1] |= (1u<<28)), 1)))){
             unsigned done=0;
             do {
@@ -2352,7 +2445,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE31200FFu,2960u,&c); uint32_t z=g_arm.r[2]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=3068u; }
         return 3u;
-    case 2960u:
+    case ARM_PC_2960:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<16))) { if(words[740]!=0xE5D50000u || words[741]!=0xE31000C0u || words[742]!=0x0A000002u)return 0; g_arm_blk_ok[0] |= (1u<<16); }
         *last=2968u; g_arm.insns+=3u; g_arm.r[15]=2972u;
@@ -2360,7 +2453,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE31000C0u,2972u,&c); uint32_t z=g_arm.r[0]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=2984u; }
         return 3u;
-    case 2972u:
+    case ARM_PC_2972:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<17))) { if(words[743]!=0xE595003Cu || words[744]!=0xE2800001u || words[745]!=0xE585003Cu)return 0; g_arm_blk_ok[0] |= (1u<<17); }
         *last=2980u; g_arm.insns+=3u; g_arm.r[15]=2984u;
@@ -2368,7 +2461,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2800001u,2984u,&c); uint32_t z=arm_add_flags(g_arm.r[0],b,0u,0); g_arm.r[0]=z; }
         { uint32_t ea=(g_arm.r[5] + 60u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[0]);  }
         return 3u;
-    case 2984u:
+    case ARM_PC_2984:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<18))) { if(words[746]!=0xE5951038u || words[747]!=0xE1B01001u || words[748]!=0x0A000004u)return 0; g_arm_blk_ok[0] |= (1u<<18); }
         *last=2992u; g_arm.insns+=3u; g_arm.r[15]=2996u;
@@ -2376,7 +2469,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE1B01001u,2996u,&c); uint32_t z=b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[1]=z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=3016u; }
         return 3u;
-    case 3016u:
+    case ARM_PC_3016:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<19))) { if(words[754]!=0xE5D51000u || words[755]!=0xE3110020u || words[756]!=0x0A000009u)return 0; g_arm_blk_ok[0] |= (1u<<19); }
         *last=3024u; g_arm.insns+=3u; g_arm.r[15]=3028u;
@@ -2384,7 +2477,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3110020u,3028u,&c); uint32_t z=g_arm.r[1]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=3068u; }
         return 3u;
-    case 3068u:
+    case ARM_PC_3068:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<20))) { if(words[767]!=0xE2855040u || words[768]!=0xE2888080u || words[769]!=0xE25AA001u || words[770]!=0x1AFFFFDDu)return 0; g_arm_blk_ok[0] |= (1u<<20); }
         *last=3080u; g_arm.insns+=4u; g_arm.r[15]=3084u;
@@ -2393,7 +2486,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE25AA001u,3084u,&c); uint32_t z=arm_sub_flags(g_arm.r[10],b,1u,1); g_arm.r[10]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=2948u; }
         return 4u;
-    case 3564u:
+    case ARM_PC_3564:
         if(room>=7u && ((g_arm_blk_ok[1] & (1u<<29)) || ((words[891]==0xE5D68000u && words[892]==0xE3180080u && words[893]==0x0A00001Cu && words[923]==0xE2866040u && words[924]==0xE2899080u && words[925]==0xE2577001u && words[926]==0x1AFFFFDBu) && ((g_arm_blk_ok[1] |= (1u<<29)), 1)))){
             unsigned done=0;
             do {
@@ -2418,7 +2511,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3180080u,3576u,&c); uint32_t z=g_arm.r[8]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=3692u; }
         return 3u;
-    case 3692u:
+    case ARM_PC_3692:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<22))) { if(words[923]!=0xE2866040u || words[924]!=0xE2899080u || words[925]!=0xE2577001u || words[926]!=0x1AFFFFDBu)return 0; g_arm_blk_ok[0] |= (1u<<22); }
         *last=3704u; g_arm.insns+=4u; g_arm.r[15]=3708u;
@@ -2427,21 +2520,21 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2577001u,3708u,&c); uint32_t z=arm_sub_flags(g_arm.r[7],b,1u,1); g_arm.r[7]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=3564u; }
         return 4u;
-    case 5908u:
+    case ARM_PC_5908:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<23))) { if(words[1477]!=0xE5960000u || words[1478]!=0xE1B00000u)return 0; g_arm_blk_ok[0] |= (1u<<23); }
         *last=5912u; g_arm.insns+=2u; g_arm.r[15]=5916u;
         { uint32_t ea=(g_arm.r[6] + 0u),addr=ea; g_arm.r[0]=arm_read32(addr); }
         { uint32_t c=0u,b=arm_barrel_shift(0xE1B00000u,5920u,&c); uint32_t z=b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[0]=z; }
         return 2u;
-    case 5928u:
+    case ARM_PC_5928:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<24))) { if(words[1482]!=0xE1B03003u || words[1483]!=0x0A000001u)return 0; g_arm_blk_ok[0] |= (1u<<24); }
         *last=5932u; g_arm.insns+=2u; g_arm.r[15]=5936u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE1B03003u,5936u,&c); uint32_t z=b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[3]=z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=5944u; }
         return 2u;
-    case 6112u:
+    case ARM_PC_6112:
         if(room>=4u && ((g_arm_blk_ok[2] & (1u<<3)) || ((words[1528]==0xE2866040u && words[1529]==0xE2888080u && words[1530]==0xE25AA001u && words[1531]==0x1AFFFFC8u) && ((g_arm_blk_ok[2] |= (1u<<3)), 1)))) {
             g_arm.r[6] += 0x40u;
             g_arm.r[8] += 0x80u;
@@ -2457,7 +2550,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2888080u,6124u,&c); uint32_t z=arm_add_flags(g_arm.r[8],b,0u,0); g_arm.r[8]=z; }
         { uint32_t c=0u,b=arm_barrel_shift(0xE25AA001u,6128u,&c); uint32_t z=arm_sub_flags(g_arm.r[10],b,1u,1); g_arm.r[10]=z; }
         return 3u;
-    case 7440u:
+    case ARM_PC_7440:
         if(room>=9u && ((g_arm_blk_ok[2] & (1u<<2)) || ((words[1860]==0xE3A00A0Bu && words[1861]==0xE3A03A12u && words[1862]==0xE5931000u && words[1863]==0xE51F30CCu && words[1864]==0xE5932000u && words[1865]==0xE1510002u && words[1866]==0x03A01000u && words[1867]==0x0A000005u && words[1874]==0xE1A0F00Eu) && ((g_arm_blk_ok[2] |= (1u<<2)), 1)))) {
             g_arm.r[0] = 0xB000u;
             uint32_t r1 = arm_read32(0x12000u);
@@ -2482,7 +2575,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3A03A12u,7452u,&c); uint32_t z=b; g_arm.r[3]=z; }
         { uint32_t ea=(g_arm.r[3] + 0u),addr=ea; g_arm.r[1]=arm_read32(addr); }
         return 3u;
-    case 7456u:
+    case ARM_PC_7456:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<27))) { if(words[1864]!=0xE5932000u || words[1865]!=0xE1510002u || words[1866]!=0x03A01000u || words[1867]!=0x0A000005u)return 0; g_arm_blk_ok[0] |= (1u<<27); }
         *last=7468u; g_arm.insns+=4u; g_arm.r[15]=7472u;
@@ -2491,7 +2584,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         if(arm_cond_ok(0u)) { uint32_t c=0u,b=arm_barrel_shift(0x03A01000u,7472u,&c); uint32_t z=b; g_arm.r[1]=z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=7496u; }
         return 4u;
-    case 8500u:
+    case ARM_PC_8500:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<28))) { if(words[2125]!=0xE5932000u || words[2126]!=0xE1510002u || words[2127]!=0x0A00000Bu)return 0; g_arm_blk_ok[0] |= (1u<<28); }
         *last=8508u; g_arm.insns+=3u; g_arm.r[15]=8512u;
@@ -2499,7 +2592,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE1510002u,8512u,&c); uint32_t z=arm_sub_flags(g_arm.r[1],b,1u,1); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=8560u; }
         return 3u;
-    case 9704u:
+    case ARM_PC_9704:
         if(room>=7u && ((g_arm_blk_ok[1] & (1u<<30)) || ((words[2426]==0xE5986000u && words[2427]==0xE1B06006u && words[2428]==0x0A000020u && words[2462]==0xE2888040u && words[2463]==0xE28BB080u && words[2464]==0xE2599001u && words[2465]==0x1AFFFFD7u) && ((g_arm_blk_ok[1] |= (1u<<30)), 1)))){
             unsigned done=0;
             do {
@@ -2523,7 +2616,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE1B06006u,9716u,&c); uint32_t z=b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[6]=z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=9848u; }
         return 3u;
-    case 9848u:
+    case ARM_PC_9848:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<30))) { if(words[2462]!=0xE2888040u || words[2463]!=0xE28BB080u || words[2464]!=0xE2599001u || words[2465]!=0x1AFFFFD7u)return 0; g_arm_blk_ok[0] |= (1u<<30); }
         *last=9860u; g_arm.insns+=4u; g_arm.r[15]=9864u;
@@ -2532,7 +2625,29 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2599001u,9864u,&c); uint32_t z=arm_sub_flags(g_arm.r[9],b,1u,1); g_arm.r[9]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=9704u; }
         return 4u;
-    case 24056u:
+    case ARM_PC_24056:
+        /* Scan empty slots only after the three constituent blocks have
+         * passed their opcode checks. Leave unusual entries to normal dispatch. */
+        if (room >= 10u && (g_arm_blk_ok[0] >> 31) && (g_arm_blk_ok[1] & 3u) == 3u) {
+            unsigned done = 0;
+            uint32_t ptr = g_arm.r[5], count = g_arm.r[4];
+            while (room - done >= 10u && ptr <= DC_AICA_RAM_SIZE - 28u && !(ptr & 3u)) {
+                if ((arm_read8(ptr + 15u) & 1u) || arm_record_load(ptr + 24u)) break;
+                done += 10u;
+                ptr += 64u;
+                if (!--count) break;
+            }
+            if (done) {
+                g_arm.r[0] = 0;
+                g_arm.r[8] += (ptr - g_arm.r[5]) * 2u;
+                g_arm.r[5] = ptr;
+                g_arm.r[4] = arm_sub_flags(count + 1u, 1u, 1u, true);
+                g_arm.r[15] = count ? 24056u : 24164u;
+                *last = 24160u;
+                g_arm.insns += done;
+                return done;
+            }
+        }
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[0] & (1u<<31))) { if(words[6014]!=0xE5D5000Fu || words[6015]!=0xE3100001u || words[6016]!=0x1A000005u)return 0; g_arm_blk_ok[0] |= (1u<<31); }
         *last=24064u; g_arm.insns+=3u; g_arm.r[15]=24068u;
@@ -2540,7 +2655,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3100001u,24068u,&c); uint32_t z=g_arm.r[0]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=24092u; }
         return 3u;
-    case 24068u:
+    case ARM_PC_24068:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<0))) { if(words[6017]!=0xE5950018u || words[6018]!=0xE1B00000u || words[6019]!=0x0A000010u)return 0; g_arm_blk_ok[1] |= (1u<<0); }
         *last=24076u; g_arm.insns+=3u; g_arm.r[15]=24080u;
@@ -2548,7 +2663,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE1B00000u,24080u,&c); uint32_t z=b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); g_arm.r[0]=z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=24148u; }
         return 3u;
-    case 24148u:
+    case ARM_PC_24148:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<1))) { if(words[6037]!=0xE2855040u || words[6038]!=0xE2888080u || words[6039]!=0xE2544001u || words[6040]!=0x1AFFFFE4u)return 0; g_arm_blk_ok[1] |= (1u<<1); }
         *last=24160u; g_arm.insns+=4u; g_arm.r[15]=24164u;
@@ -2557,7 +2672,32 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2544001u,24164u,&c); uint32_t z=arm_sub_flags(g_arm.r[4],b,1u,1); g_arm.r[4]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=24056u; }
         return 4u;
-    case 27012u:
+    case ARM_PC_27012:
+        /* Update the sequence clocks in one pass through channel records. */
+        if (room >= 11u && (g_arm_blk_ok[1] & 0x1cu) == 0x1cu &&
+            (g_arm_blk_ok[2] & (1u << 14))) {
+            unsigned done = 0;
+            uint32_t ptr = g_arm.r[11], count = g_arm.r[0];
+            while (room - done >= 11u && ptr >= 0x10000u &&
+                   ptr <= DC_AICA_RAM_SIZE - 72u && !(ptr & 3u)) {
+                uint32_t elapsed = g_arm.r[1] - arm_record_load(ptr + 64u);
+                arm_record_store(ptr + 64u, g_arm.r[1]);
+                g_arm.r[2] = elapsed;
+                g_arm.r[3] = elapsed * arm_record_load(ptr + 68u);
+                arm_record_store(ptr + 60u, g_arm.r[3]);
+                done += 11u;
+                ptr += 96u;
+                if (!--count) break;
+            }
+            if (done) {
+                g_arm.r[11] = ptr;
+                g_arm.r[0] = arm_sub_flags(count + 1u, 1u, 1u, true);
+                g_arm.r[15] = count ? 27012u : 27056u;
+                *last = 27052u;
+                g_arm.insns += done;
+                return done;
+            }
+        }
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<2))) { if(words[6753]!=0xE59B3040u || words[6754]!=0xE2833001u || words[6755]!=0xE58B1040u)return 0; g_arm_blk_ok[1] |= (1u<<2); }
         *last=27020u; g_arm.insns+=3u; g_arm.r[15]=27024u;
@@ -2565,7 +2705,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2833001u,27024u,&c); uint32_t z=arm_add_flags(g_arm.r[3],b,0u,0); g_arm.r[3]=z; }
         { uint32_t ea=(g_arm.r[11] + 64u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[1]);  }
         return 3u;
-    case 27024u:
+    case ARM_PC_27024:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<3))) { if(words[6756]!=0xE0412003u || words[6757]!=0xE2822001u || words[6758]!=0xE59B3044u)return 0; g_arm_blk_ok[1] |= (1u<<3); }
         *last=27032u; g_arm.insns+=3u; g_arm.r[15]=27036u;
@@ -2573,7 +2713,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2822001u,27036u,&c); uint32_t z=arm_add_flags(g_arm.r[2],b,0u,0); g_arm.r[2]=z; }
         { uint32_t ea=(g_arm.r[11] + 68u),addr=ea; g_arm.r[3]=arm_read32(addr); }
         return 3u;
-    case 27044u:
+    case ARM_PC_27044:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<4))) { if(words[6761]!=0xE28BB060u || words[6762]!=0xE2500001u || words[6763]!=0x1AFFFFF4u)return 0; g_arm_blk_ok[1] |= (1u<<4); }
         *last=27052u; g_arm.insns+=3u; g_arm.r[15]=27056u;
@@ -2581,7 +2721,44 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2500001u,27056u,&c); uint32_t z=arm_sub_flags(g_arm.r[0],b,1u,1); g_arm.r[0]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=27012u; }
         return 3u;
-    case 27088u:
+    case ARM_PC_27088:
+        /* Advance positive sequence countdowns in writable, aligned ARAM.
+         * Reuse the verified scan, channel lookup, subtract and store blocks. */
+        if (room >= 6u && (g_arm_blk_ok[1] & 0x80000600u) == 0x80000600u &&
+            (g_arm_blk_ok[2] & 3u) == 3u) {
+            unsigned done = 0;
+            uint32_t ptr = g_arm.r[0], count = g_arm.r[1];
+            while (room - done >= 6u && !(ptr & 3u) && ptr >= 0x10000u &&
+                   ptr <= DC_AICA_RAM_SIZE - 12u) {
+                uint32_t tag = arm_record_load(ptr);
+                if (tag) {
+                    if (room - done < 24u || (tag & 0x01000000u)) break;
+                    uint32_t channel = 0x11000u + ((tag >> 20) & 15u) * 96u;
+                    if (arm_read8(channel + 1u) & 2u) break;
+                    uint32_t delta = arm_record_load(channel + 60u);
+                    uint32_t left = arm_record_load(ptr + 8u);
+                    if ((int32_t)left <= (int32_t)delta) break;
+                    g_arm.r[11] = channel;
+                    g_arm.r[3] = delta;
+                    arm_record_store(ptr + 8u, left - delta);
+                    g_arm.r[2] = arm_record_load(ptr + 4u) + 1u;
+                    arm_record_store(ptr + 4u, g_arm.r[2]);
+                    done += 18u;
+                }
+                g_arm.r[5] = tag;
+                ptr += 20u;
+                done += 6u;
+                if (!--count) break;
+            }
+            if (done) {
+                g_arm.r[0] = ptr;
+                g_arm.r[1] = arm_sub_flags(count + 1u, 1u, 1u, true);
+                g_arm.r[15] = count ? 27088u : 27204u;
+                *last = 27200u;
+                g_arm.insns += done;
+                return done;
+            }
+        }
         if(room>=6u && ((g_arm_blk_ok[1] & (1u<<31)) || ((words[6772]==0xE5905000u && words[6773]==0xE3550000u && words[6774]==0x0A000016u && words[6798]==0xE2800014u && words[6799]==0xE2511001u && words[6800]==0x1AFFFFE2u) && ((g_arm_blk_ok[1] |= (1u<<31)), 1)))){
             unsigned done=0;
             do {
@@ -2604,7 +2781,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3550000u,27100u,&c); uint32_t z=arm_sub_flags(g_arm.r[5],b,1u,1); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=27192u; }
         return 3u;
-    case 27100u:
+    case ARM_PC_27100:
         if(room>=8u && ((g_arm_blk_ok[2] & (1u<<0)) || ((words[6775]==0xE1A02A25u && words[6776]==0xE202200Fu && words[6777]==0xE3A0BA11u && words[6778]==0xE3A03060u &&
            words[6779]==0xE02BB392u && words[6780]==0xE5DB2001u && words[6781]==0xE3120002u && words[6782]==0x1A00000Eu) && ((g_arm_blk_ok[2] |= (1u<<0)), 1)))){
             *last=27128u; g_arm.insns+=8u; g_arm.r[15]=27132u;
@@ -2627,13 +2804,13 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3A0BA11u,27116u,&c); uint32_t z=b; g_arm.r[11]=z; }
         { uint32_t c=0u,b=arm_barrel_shift(0xE3A03060u,27120u,&c); uint32_t z=b; g_arm.r[3]=z; }
         return 4u;
-    case 27116u:
+    case ARM_PC_27116:
         if(room<1u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<7))) { if(words[6779]!=0xE02BB392u)return 0; g_arm_blk_ok[1] |= (1u<<7); }
         *last=27116u; g_arm.insns+=1u; g_arm.r[15]=27120u;
         g_arm.r[11] = g_arm.r[2] * g_arm.r[3] + g_arm.r[11];
         return 1u;
-    case 27120u:
+    case ARM_PC_27120:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<8))) { if(words[6780]!=0xE5DB2001u || words[6781]!=0xE3120002u || words[6782]!=0x1A00000Eu)return 0; g_arm_blk_ok[1] |= (1u<<8); }
         *last=27128u; g_arm.insns+=3u; g_arm.r[15]=27132u;
@@ -2641,7 +2818,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3120002u,27132u,&c); uint32_t z=g_arm.r[2]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=27192u; }
         return 3u;
-    case 27132u:
+    case ARM_PC_27132:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<9))) { if(words[6783]!=0xE59B303Cu || words[6784]!=0xE5902008u || words[6785]!=0xE0522003u || words[6786]!=0xDA00000Eu)return 0; g_arm_blk_ok[1] |= (1u<<9); }
         *last=27144u; g_arm.insns+=4u; g_arm.r[15]=27148u;
@@ -2650,14 +2827,14 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE0522003u,27148u,&c); uint32_t z=arm_sub_flags(g_arm.r[2],b,1u,1); g_arm.r[2]=z; }
         if(arm_cond_ok(13u)) { g_arm.r[15]=27208u; }
         return 4u;
-    case 27148u:
+    case ARM_PC_27148:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<10))) { if(words[6787]!=0xE3150401u || words[6788]!=0x0A000004u)return 0; g_arm_blk_ok[1] |= (1u<<10); }
         *last=27152u; g_arm.insns+=2u; g_arm.r[15]=27156u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE3150401u,27156u,&c); uint32_t z=g_arm.r[5]&b; g_arm.cpsr=(g_arm.cpsr&~(CPSR_N|CPSR_Z|CPSR_C))|(z&CPSR_N)|(!z?CPSR_Z:0u)|(c?CPSR_C:0u); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=27176u; }
         return 2u;
-    case 27176u:
+    case ARM_PC_27176:
         if(room>=4u && ((g_arm_blk_ok[2] & (1u<<1)) || ((words[6794]==0xE5802008u && words[6795]==0xE5902004u && words[6796]==0xE2822001u && words[6797]==0xE5802004u) && ((g_arm_blk_ok[2] |= (1u<<1)), 1)))){
             *last=27188u; g_arm.insns+=4u; g_arm.r[15]=27192u;
             arm_write32(g_arm.r[0] + 8u, g_arm.r[2]);
@@ -2667,7 +2844,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             return 4u;
         }
         return 0;
-    case 27180u:
+    case ARM_PC_27180:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<11))) { if(words[6795]!=0xE5902004u || words[6796]!=0xE2822001u || words[6797]!=0xE5802004u)return 0; g_arm_blk_ok[1] |= (1u<<11); }
         *last=27188u; g_arm.insns+=3u; g_arm.r[15]=27192u;
@@ -2675,7 +2852,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2822001u,27192u,&c); uint32_t z=arm_add_flags(g_arm.r[2],b,0u,0); g_arm.r[2]=z; }
         { uint32_t ea=(g_arm.r[0] + 4u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[2]);  }
         return 3u;
-    case 27192u:
+    case ARM_PC_27192:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<12))) { if(words[6798]!=0xE2800014u || words[6799]!=0xE2511001u || words[6800]!=0x1AFFFFE2u)return 0; g_arm_blk_ok[1] |= (1u<<12); }
         *last=27200u; g_arm.insns+=3u; g_arm.r[15]=27204u;
@@ -2683,7 +2860,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE2511001u,27204u,&c); uint32_t z=arm_sub_flags(g_arm.r[1],b,1u,1); g_arm.r[1]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=27088u; }
         return 3u;
-    case 27300u:
+    case ARM_PC_27300:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<13))) { if(words[6825]!=0xE5DB0001u || words[6826]!=0xE3500001u || words[6827]!=0x1A00002Fu)return 0; g_arm_blk_ok[1] |= (1u<<13); }
         *last=27308u; g_arm.insns+=3u; g_arm.r[15]=27312u;
@@ -2691,7 +2868,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3500001u,27312u,&c); uint32_t z=arm_sub_flags(g_arm.r[0],b,1u,1); (void)z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=27504u; }
         return 3u;
-    case 27312u:
+    case ARM_PC_27312:
         if(room<5u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<14))) { if(words[6828]!=0xE59BC010u || words[6829]!=0xE59B103Cu || words[6830]!=0xE59B004Cu || words[6831]!=0xE0500621u || words[6832]!=0x8A000010u)return 0; g_arm_blk_ok[1] |= (1u<<14); }
         *last=27328u; g_arm.insns+=5u; g_arm.r[15]=27332u;
@@ -2701,7 +2878,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE0500621u,27332u,&c); uint32_t z=arm_sub_flags(g_arm.r[0],b,1u,1); g_arm.r[0]=z; }
         if(arm_cond_ok(8u)) { g_arm.r[15]=27400u; }
         return 5u;
-    case 27404u:
+    case ARM_PC_27404:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<15))) { if(words[6851]!=0xE59B0028u || words[6852]!=0xE0500001u || words[6853]!=0xE58B0028u)return 0; g_arm_blk_ok[1] |= (1u<<15); }
         *last=27412u; g_arm.insns+=3u; g_arm.r[15]=27416u;
@@ -2709,7 +2886,24 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE0500001u,27416u,&c); uint32_t z=arm_sub_flags(g_arm.r[0],b,1u,1); g_arm.r[0]=z; }
         { uint32_t ea=(g_arm.r[11] + 40u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[0]);  }
         return 3u;
-    case 27504u:
+    case ARM_PC_27504:
+        /* Publish one channel record, preserving read/write ordering. */
+        if (room >= 9u && (g_arm_blk_ok[1] & 0xf0000u) == 0xf0000u &&
+            !(g_arm.r[11] & 3u) && g_arm.r[11] <= DC_AICA_RAM_SIZE - 76u) {
+            uint32_t src = g_arm.r[11], dst = arm_record_load(src + 72u);
+            if (dst >= 0x10000u && dst <= DC_AICA_RAM_SIZE - 36u && !(dst & 3u)) {
+                g_arm.r[1] = dst;
+                arm_record_store(dst + 28u, arm_record_load(src + 16u));
+                arm_record_store(dst + 24u, arm_record_load(src + 28u));
+                g_arm.r[2] = arm_record_load(src + 52u);
+                arm_record_store(dst + 32u, g_arm.r[2]);
+                (void)arm_sub_flags(g_arm.r[10], 7u, 1u, true);
+                g_arm.r[15] = g_arm.r[10] == 7u ? 27552u : 27540u;
+                *last = 27536u;
+                g_arm.insns += 9u;
+                return 9u;
+            }
+        }
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<16))) { if(words[6876]!=0xE59B1048u || words[6877]!=0xE59B2010u || words[6878]!=0xE581201Cu)return 0; g_arm_blk_ok[1] |= (1u<<16); }
         *last=27512u; g_arm.insns+=3u; g_arm.r[15]=27516u;
@@ -2717,28 +2911,28 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t ea=(g_arm.r[11] + 16u),addr=ea; g_arm.r[2]=arm_read32(addr); }
         { uint32_t ea=(g_arm.r[1] + 28u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[2]);  }
         return 3u;
-    case 27516u:
+    case ARM_PC_27516:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<17))) { if(words[6879]!=0xE59B201Cu || words[6880]!=0xE5812018u)return 0; g_arm_blk_ok[1] |= (1u<<17); }
         *last=27520u; g_arm.insns+=2u; g_arm.r[15]=27524u;
         { uint32_t ea=(g_arm.r[11] + 28u),addr=ea; g_arm.r[2]=arm_read32(addr); }
         { uint32_t ea=(g_arm.r[1] + 24u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[2]);  }
         return 2u;
-    case 27524u:
+    case ARM_PC_27524:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<18))) { if(words[6881]!=0xE59B2034u || words[6882]!=0xE5812020u)return 0; g_arm_blk_ok[1] |= (1u<<18); }
         *last=27528u; g_arm.insns+=2u; g_arm.r[15]=27532u;
         { uint32_t ea=(g_arm.r[11] + 52u),addr=ea; g_arm.r[2]=arm_read32(addr); }
         { uint32_t ea=(g_arm.r[1] + 32u),addr=ea; arm_write32(addr,(uint32_t)g_arm.r[2]);  }
         return 2u;
-    case 27532u:
+    case ARM_PC_27532:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<19))) { if(words[6883]!=0xE35A0007u || words[6884]!=0x0A000002u)return 0; g_arm_blk_ok[1] |= (1u<<19); }
         *last=27536u; g_arm.insns+=2u; g_arm.r[15]=27540u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE35A0007u,27540u,&c); uint32_t z=arm_sub_flags(g_arm.r[10],b,1u,1); (void)z; }
         if(arm_cond_ok(0u)) { g_arm.r[15]=27552u; }
         return 2u;
-    case 27540u:
+    case ARM_PC_27540:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<20))) { if(words[6885]!=0xE28AA001u || words[6886]!=0xE28BB060u || words[6887]!=0xEAFFFFC0u)return 0; g_arm_blk_ok[1] |= (1u<<20); }
         *last=27548u; g_arm.insns+=3u; g_arm.r[15]=27552u;
@@ -2746,7 +2940,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE28BB060u,27552u,&c); uint32_t z=arm_add_flags(g_arm.r[11],b,0u,0); g_arm.r[11]=z; }
         { g_arm.r[15]=27300u; }
         return 3u;
-    case 29428u:
+    case ARM_PC_29428:
         if(room>=12u && ((g_arm_blk_ok[2] & (1u<<16)) || ((words[7357]==0xE5DA0000u && words[7358]==0xE3500000u && words[7359]==0xE92D4C00u && words[7360]==0x1B00001Bu && words[7361]==0xE8BD4C00u && words[7362]==0xE59F1060u && words[7363]==0xE5C10001u && words[7364]==0xE3A00000u && words[7365]==0xE5CA0000u && words[7366]==0xE28AA010u && words[7367]==0xE25BB001u && words[7368]==0x1AFFFFF3u) && ((g_arm_blk_ok[2] |= (1u<<16)), 1)))) {
             unsigned done = 0u;
             do {
@@ -2780,14 +2974,14 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t ea=(g_arm.r[10] + 0u),addr=ea; g_arm.r[0]=arm_read8(addr); }
         { uint32_t c=0u,b=arm_barrel_shift(0xE3500000u,29440u,&c); uint32_t z=arm_sub_flags(g_arm.r[0],b,1u,1); (void)z; }
         return 2u;
-    case 29456u:
+    case ARM_PC_29456:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<22))) { if(words[7364]!=0xE3A00000u || words[7365]!=0xE5CA0000u)return 0; g_arm_blk_ok[1] |= (1u<<22); }
         *last=29460u; g_arm.insns+=2u; g_arm.r[15]=29464u;
         { uint32_t c=0u,b=arm_barrel_shift(0xE3A00000u,29464u,&c); uint32_t z=b; g_arm.r[0]=z; }
         { uint32_t ea=(g_arm.r[10] + 0u),addr=ea; arm_write8(addr,(uint8_t)g_arm.r[0]);  }
         return 2u;
-    case 29464u:
+    case ARM_PC_29464:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<23))) { if(words[7366]!=0xE28AA010u || words[7367]!=0xE25BB001u || words[7368]!=0x1AFFFFF3u)return 0; g_arm_blk_ok[1] |= (1u<<23); }
         *last=29472u; g_arm.insns+=3u; g_arm.r[15]=29476u;
@@ -2795,7 +2989,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE25BB001u,29476u,&c); uint32_t z=arm_sub_flags(g_arm.r[11],b,1u,1); g_arm.r[11]=z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=29428u; }
         return 3u;
-    case 36376u:
+    case ARM_PC_36376:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<24))) { if(words[9094]!=0xE2045407u || words[9095]!=0xE3550401u || words[9096]!=0x1A000002u)return 0; g_arm_blk_ok[1] |= (1u<<24); }
         *last=36384u; g_arm.insns+=3u; g_arm.r[15]=36388u;
@@ -2803,7 +2997,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE3550401u,36388u,&c); uint32_t z=arm_sub_flags(g_arm.r[5],b,1u,1); (void)z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=36400u; }
         return 3u;
-    case 36400u:
+    case ARM_PC_36400:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[1] & (1u<<25))) { if(words[9100]!=0xE2822004u || words[9101]!=0xE0022007u || words[9102]!=0xE1510002u || words[9103]!=0x1AFFFFF4u)return 0; g_arm_blk_ok[1] |= (1u<<25); }
         *last=36412u; g_arm.insns+=4u; g_arm.r[15]=36416u;
@@ -2812,7 +3006,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         { uint32_t c=0u,b=arm_barrel_shift(0xE1510002u,36416u,&c); uint32_t z=arm_sub_flags(g_arm.r[1],b,1u,1); (void)z; }
         if(arm_cond_ok(1u)) { g_arm.r[15]=36372u; }
         return 4u;
-    case 3424u:
+    case ARM_PC_3424:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<4))) { if(words[856]!=0xE1B01001u || words[857]!=0x01A0F00Eu)return 0; g_arm_blk_ok[2] |= (1u<<4); }
         {
@@ -2821,19 +3015,19 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 3428u; g_arm.insns += 2u; g_arm.r[15] = z ? 3432u : (g_arm.r[14] & ~3u);
         }
         return 2u;
-    case 5916u:
+    case ARM_PC_5916:
         if(room<1u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<5))) { if(words[1479]!=0x01A0F00Eu)return 0; g_arm_blk_ok[2] |= (1u<<5); }
         *last = 5916u; g_arm.insns += 1u; g_arm.r[15] = (g_arm.cpsr & CPSR_Z) ? (g_arm.r[14] & ~3u) : 5920u;
         return 1u;
-    case 5920u:
+    case ARM_PC_5920:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<6))) { if(words[1480]!=0xE5D60037u || words[1481]!=0xE55F3087u)return 0; g_arm_blk_ok[2] |= (1u<<6); }
         *last = 5924u; g_arm.insns += 2u; g_arm.r[15] = 5928u;
         g_arm.r[0] = arm_read8(g_arm.r[6] + 0x37u);
         g_arm.r[3] = arm_read8(5924u + 8u - 0x87u);
         return 2u;
-    case 5944u:
+    case ARM_PC_5944:
         if(room<4u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<7))) { if(words[1486]!=0xE28F10C8u || words[1487]!=0xE5913000u || words[1488]!=0xE1B03003u || words[1489]!=0x0A00001Bu)return 0; g_arm_blk_ok[2] |= (1u<<7); }
         {
@@ -2844,7 +3038,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 5956u; g_arm.insns += 4u; g_arm.r[15] = r3 ? 5960u : 6072u;
         }
         return 4u;
-    case 5960u:
+    case ARM_PC_5960:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<8))) { if(words[1490]!=0xE591000Cu || words[1491]!=0xE1B00000u || words[1492]!=0x0A00000Bu)return 0; g_arm_blk_ok[2] |= (1u<<8); }
         {
@@ -2854,12 +3048,12 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 5968u; g_arm.insns += 3u; g_arm.r[15] = r0 ? 5972u : 6020u;
         }
         return 3u;
-    case 6124u:
+    case ARM_PC_6124:
         if(room<1u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<9))) { if(words[1531]!=0x1AFFFFC8u)return 0; g_arm_blk_ok[2] |= (1u<<9); }
         *last = 6124u; g_arm.insns += 1u; g_arm.r[15] = (g_arm.cpsr & CPSR_Z) ? 6128u : 5908u;
         return 1u;
-    case 6616u:
+    case ARM_PC_6616:
         if(room>=7u && ((g_arm_blk_ok[2] & (1u<<10)) || ((words[1654]==0xE5951000u && words[1655]==0xE1B01001u && words[1656]==0x0A000019u && words[1683]==0xE2855040u && words[1684]==0xE2888080u && words[1685]==0xE25AA001u && words[1686]==0x1AFFFFDEu) && ((g_arm_blk_ok[2] |= (1u<<10)), 1)))) {
             unsigned done = 0u;
             do {
@@ -2877,18 +3071,18 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             return done;
         }
         return 0;
-    case 7452u:
+    case ARM_PC_7452:
         if(room<1u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<11))) { if(words[1863]!=0xE51F30CCu)return 0; g_arm_blk_ok[2] |= (1u<<11); }
         *last = 7452u; g_arm.insns += 1u; g_arm.r[15] = 7456u;
         g_arm.r[3] = arm_read32(7256u);
         return 1u;
-    case 7496u:
+    case ARM_PC_7496:
         if(room<1u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<12))) { if(words[1874]!=0xE1A0F00Eu)return 0; g_arm_blk_ok[2] |= (1u<<12); }
         *last = 7496u; g_arm.insns += 1u; g_arm.r[15] = g_arm.r[14] & ~3u;
         return 1u;
-    case 9716u:
+    case ARM_PC_9716:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<13))) { if(words[2429]!=0xE5D86004u || words[2430]!=0xE1560003u || words[2431]!=0x1A00001Du)return 0; g_arm_blk_ok[2] |= (1u<<13); }
         {
@@ -2898,7 +3092,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 9724u; g_arm.insns += 3u; g_arm.r[15] = (r6 != g_arm.r[3]) ? 9848u : 9728u;
         }
         return 3u;
-    case 27036u:
+    case ARM_PC_27036:
         if(room<2u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<14))) { if(words[6759]!=0xE0030392u || words[6760]!=0xE58B303Cu)return 0; g_arm_blk_ok[2] |= (1u<<14); }
         {
@@ -2908,7 +3102,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 27040u; g_arm.insns += 2u; g_arm.r[15] = 27044u;
         }
         return 2u;
-    case 36372u:
+    case ARM_PC_36372:
         if(room>=11u && ((g_arm_blk_ok[2] & (1u<<15)) || ((words[9093]==0xE7934002u && words[9094]==0xE2045407u && words[9095]==0xE3550401u && words[9096]==0x1A000002u && words[9097]==0xE204560Fu && words[9098]==0xE1500A25u && words[9099]==0x07836002u && words[9100]==0xE2822004u && words[9101]==0xE0022007u && words[9102]==0xE1510002u && words[9103]==0x1AFFFFF4u) && ((g_arm_blk_ok[2] |= (1u<<15)), 1)))) {
             unsigned done = 0u;
             do {
@@ -2936,7 +3130,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             return done;
         }
         return 0;
-    case 28u:
+    case ARM_PC_28:
         if(room>=45u && ((g_arm_blk_ok[2] & (1u<<25)) || ((!(words[7]!=0xEA000088u || words[145]!=0xE24EE004u || words[146]!=0xE28FDF57u || words[147]!=0xE92D4000u || words[148]!=0xE3A0B000u || words[149]!=0xE59F8A24u || words[150]!=0xE598A000u || words[151]!=0xE20AA007u || words[152]!=0xE1A0A10Au || words[153]!=0xE28F8004u || words[154]!=0xE088800Au || words[155]!=0xE1A0F008u || words[158]!=0xEA000005u || words[165]!=0xE59F89E8u || words[166]!=0xE59FA068u || words[167]!=0xE588A000u || words[168]!=0xE3A09040u || words[169]!=0xE59F89DCu || words[170]!=0xE5889000u || words[171]!=0xE3A090FFu || words[172]!=0xE54F908Eu || words[173]!=0xE59F9050u || words[174]!=0xE2599001u || words[175]!=0x059F904Cu || words[176]!=0xE58F9044u || words[177]!=0x0A00001Bu || words[178]!=0xE59F89BCu || words[179]!=0xE5D89000u || words[180]!=0xE2899001u || words[181]!=0xE2199003u || words[182]!=0xE5C89000u || words[183]!=0x1A000015u || words[184]!=0xE59F89A8u || words[185]!=0xE5989000u || words[186]!=0xE2899001u || words[187]!=0xE5889000u || words[188]!=0xE3A090FFu || words[189]!=0xE54F90D4u || words[190]!=0xE3A09000u || words[191]!=0xE54F90DAu || words[192]!=0xEA00000Cu || words[206]!=0xE59F8958u || words[207]!=0xE3A09001u || words[208]!=0xE5889000u || words[209]!=0xE8FD8000u)) && ((g_arm_blk_ok[2] |= (1u<<25)), 1)))) {
             /* Full Timer-A FIQ superblock: 0x001C -> 0x0244..0x0344 (30/36/45 insns in 1 dispatch!) */
             uint32_t lr = g_arm.r[14] - 4u;
@@ -2993,7 +3187,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         if(!(g_arm_blk_ok[2] & (1u<<17))) { if(words[7]!=0xEA000088u)return 0; g_arm_blk_ok[2] |= (1u<<17); }
         *last = 28u; g_arm.insns += 1u; g_arm.r[15] = 580u;
         return 1u;
-    case 2364u:
+    case ARM_PC_2364:
         if(room<5u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<18))) { if(words[591]!=0xE3A05801u || words[592]!=0xE5DF0194u || words[593]!=0xE59F1364u || words[594]!=0xE5D11000u || words[595]!=0xE59F23A8u)return 0; g_arm_blk_ok[2] |= (1u<<18); }
         *last = 2380u; g_arm.insns += 5u; g_arm.r[15] = 2384u;
@@ -3002,7 +3196,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
         g_arm.r[1] = arm_read8(arm_read32(3248u));
         g_arm.r[2] = arm_read32(3324u);
         return 5u;
-    case 2752u:
+    case ARM_PC_2752:
         if(room<7u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<19))) { if(words[688]!=0xE5DF1014u || words[689]!=0xE2811001u || words[690]!=0xE201103Fu || words[691]!=0xE59F827Cu || words[692]!=0xE5C81000u || words[693]!=0xE5CF1000u || words[694]!=0xE1A0F00Eu)return 0; g_arm_blk_ok[2] |= (1u<<19); }
         {
@@ -3015,7 +3209,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 2776u; g_arm.insns += 7u; g_arm.r[15] = g_arm.r[14] & ~3u;
         }
         return 7u;
-    case 6020u:
+    case ARM_PC_6020:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<20))) { if(words[1505]!=0xE5D63000u || words[1506]!=0xE31300E0u || words[1507]!=0x1A000013u)return 0; g_arm_blk_ok[2] |= (1u<<20); }
         {
@@ -3026,7 +3220,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 6028u; g_arm.insns += 3u; g_arm.r[15] = z ? 6112u : 6032u;
         }
         return 3u;
-    case 8484u:
+    case ARM_PC_8484:
         if(room<7u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<21))) { if(words[2121]!=0xE3A00A15u || words[2122]!=0xE59F1058u || words[2123]!=0xE5911000u || words[2124]!=0xE59F3054u || words[2125]!=0xE5932000u || words[2126]!=0xE1510002u || words[2127]!=0x0A00000Bu)return 0; g_arm_blk_ok[2] |= (1u<<21); }
         {
@@ -3039,12 +3233,12 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 8508u; g_arm.insns += 7u; g_arm.r[15] = (r1 == r2) ? 8560u : 8512u;
         }
         return 7u;
-    case 8560u:
+    case ARM_PC_8560:
         if(room<1u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<22))) { if(words[2140]!=0xE1A0F00Eu)return 0; g_arm_blk_ok[2] |= (1u<<22); }
         *last = 8560u; g_arm.insns += 1u; g_arm.r[15] = g_arm.r[14] & ~3u;
         return 1u;
-    case 404u:
+    case ARM_PC_404:
         if(room<75u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<23))) { if(words[101]!=0xEB000249u || words[102]!=0xEB0007E1u || words[103]!=0xEB0006DBu || words[104]!=0xEB0002EEu || words[105]!=0xEB0006D9u || words[106]!=0xEB0002ECu || words[107]!=0xEB0006D7u || words[108]!=0xEB0002EAu || words[109]!=0xEB0006D5u || words[110]!=0xEB0002E8u || words[111]!=0xEB0001DEu || words[688]!=0xE5DF1014u || words[689]!=0xE2811001u || words[690]!=0xE201103Fu || words[691]!=0xE59F827Cu || words[692]!=0xE5C81000u || words[693]!=0xE5CF1000u || words[694]!=0xE1A0F00Eu || words[2121]!=0xE3A00A15u || words[2122]!=0xE59F1058u || words[2123]!=0xE5911000u || words[2124]!=0xE59F3054u || words[2125]!=0xE5932000u || words[2126]!=0xE1510002u || words[2127]!=0x0A00000Bu || words[2140]!=0xE1A0F00Eu || words[1860]!=0xE3A00A0Bu || words[1861]!=0xE3A03A12u || words[1862]!=0xE5931000u || words[1863]!=0xE51F30CCu || words[1864]!=0xE5932000u || words[1865]!=0xE1510002u || words[1866]!=0x03A01000u || words[1867]!=0x0A000005u || words[1874]!=0xE1A0F00Eu || words[856]!=0xE1B01001u || words[857]!=0x01A0F00Eu || words[591]!=0xE3A05801u || words[592]!=0xE5DF0194u || words[593]!=0xE59F1364u || words[594]!=0xE5D11000u || words[595]!=0xE59F23A8u)return 0; g_arm_blk_ok[2] |= (1u<<23); }
         {
@@ -3086,12 +3280,12 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 2380u; g_arm.insns += 75u; g_arm.r[15] = 2384u;
         }
         return 75u;
-    case 448u:
+    case ARM_PC_448:
         if(room<1u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<24))) { if(words[112]!=0xE5DF9062u)return 0; g_arm_blk_ok[2] |= (1u<<24); }
         *last = 448u; g_arm.insns += 1u; g_arm.r[9] = arm_read8(554u); g_arm.r[15] = 452u;
         return 1u;
-    case 36252u:
+    case ARM_PC_36252:
         if(room>=14u && ((g_arm_blk_ok[2] & (1u<<26)) || ((!(words[9063]!=0xE5935000u || words[9064]!=0xE3550000u || words[9065]!=0x0A000006u || words[9066]!=0xE205660Fu || words[9067]!=0xE1500A26u || words[9068]!=0x1A000003u || words[9069]!=0xE3A06000u || words[9070]!=0xE5836000u || words[9071]!=0xE5836004u || words[9072]!=0xE5836008u || words[9073]!=0xE2833014u || words[9074]!=0xE1530004u || words[9075]!=0x2A000009u || words[9076]!=0xEAFFFFF1u)) && ((g_arm_blk_ok[2] |= (1u<<26)), 1)))) {
             /* 64-iteration F46343 burst loop 0x8D9C..0x8DD0 */
             unsigned done = 0u;
@@ -3126,7 +3320,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             return done;
         }
         return 0;
-    case 2416u:
+    case ARM_PC_2416:
         if(room<24u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<27))) { if(words[604]!=0xE0252190u || words[605]!=0xE59F83C8u || words[606]!=0xE5980000u || words[607]!=0xE2104902u || words[608]!=0x0A000002u || words[609]!=0xE5954035u || words[610]!=0xE31400FFu || words[611]!=0x15C5402Bu || words[612]!=0xE1A036A0u || words[613]!=0xE3100C1Fu || words[614]!=0x13A000FFu || words[615]!=0xE20000FFu || words[616]!=0xE22000FFu || words[617]!=0xE2033003u || words[618]!=0xE2333003u || words[619]!=0x13A000FFu || words[620]!=0xE5C50003u || words[621]!=0xE5950000u || words[622]!=0xE3D00000u || words[623]!=0x11A0F00Eu || words[624]!=0xE5DF1114u || words[625]!=0xE59F537Cu || words[626]!=0xE7C50001u || words[627]!=0xE1A0F00Eu)return 0; g_arm_blk_ok[2] |= (1u<<27); }
         {
@@ -3163,7 +3357,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 0x09CCu; g_arm.insns += done; g_arm.r[15] = g_arm.r[14] & ~3u;
             return done;
         }
-    case 27400u:
+    case ARM_PC_27400:
         if(room<5u)return 0;
         if(!(g_arm_blk_ok[2] & (1u<<28))) { if(words[6850]!=0xE58B004Cu || words[6851]!=0xE59B0028u || words[6852]!=0xE0500001u || words[6853]!=0xE58B0028u || words[6854]!=0x8A000014u)return 0; g_arm_blk_ok[2] |= (1u<<28); }
         {
@@ -3177,7 +3371,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 0x6B18u; g_arm.insns += 5u; g_arm.r[15] = (r0 > r1) ? 0x6B70u : 0x6B1Cu;
             return 5u;
         }
-    case 8416u:
+    case ARM_PC_8416:
         if(room>=16u && ((g_arm_blk_ok[3] & (1u<<0)) || ((!(words[2104]!=0xE5D61004u || words[2105]!=0xE1510000u || words[2106]!=0x1A000007u || words[2107]!=0xE5D61000u || words[2108]!=0xE3C110A0u || words[2109]!=0xE5C61000u || words[2110]!=0xE5981000u || words[2111]!=0xE59F201Cu || words[2112]!=0xE0011002u || words[2113]!=0xE3811902u || words[2114]!=0xE5881000u || words[2115]!=0xE2866040u || words[2116]!=0xE2888080u || words[2117]!=0xE2577001u || words[2118]!=0x1AFFFFF0u || words[2119]!=0xE1A0F00Eu)) && ((g_arm_blk_ok[3] |= (1u<<0)), 1)))) {
             /* 64-iter F46343 #1 loop 0x20E0..0x211C */
             unsigned done = 0u;
@@ -3210,7 +3404,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             return done;
         }
         return 0;
-    case 30348u:
+    case ARM_PC_30348:
         if(room>=19u && ((g_arm_blk_ok[3] & (1u<<1)) || ((!(words[7587]!=0xE5D14004u || words[7588]!=0xE1540000u || words[7589]!=0x1A00000Bu || words[7590]!=0xE3A04000u || words[7591]!=0xE5814000u || words[7592]!=0xE3160001u || words[7593]!=0x15937014u || words[7594]!=0x13C7701Fu || words[7595]!=0x13877014u || words[7596]!=0x15837014u || words[7597]!=0xE5935000u || words[7598]!=0xE59F402Cu || words[7599]!=0xE0055004u || words[7600]!=0xE3855902u || words[7601]!=0xE5835000u || words[7602]!=0xE2811040u || words[7603]!=0xE2833080u || words[7604]!=0xE2522001u || words[7605]!=0x1AFFFFECu)) && ((g_arm_blk_ok[3] |= (1u<<1)), 1)))) {
             /* 64-iter F46343 #2 loop 0x768C..0x76D4 */
             unsigned done = 0u;
@@ -3242,7 +3436,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             return done;
         }
         return 0;
-    case 2512u:
+    case ARM_PC_2512:
         if(room<15u)return 0;
         if(!(g_arm_blk_ok[3] & (1u<<2))) { if(words[628]!=0xE0400001u || words[629]!=0xE3A02B4Au || words[630]!=0xE3A01040u || words[631]!=0xE0252190u || words[632]!=0xE59F835Cu || words[633]!=0xE5980000u || words[634]!=0xE5952018u || words[635]!=0xE2100902u || words[636]!=0x12822001u || words[637]!=0x15852018u || words[638]!=0xE59F834Cu || words[639]!=0xE5980000u || words[640]!=0xE5D51000u || words[641]!=0xE3110001u || words[642]!=0x01A0F00Eu)return 0; g_arm_blk_ok[3] |= (1u<<2); }
         {
@@ -3263,7 +3457,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 0x0A08u; g_arm.insns += 15u; g_arm.r[15] = (r1 & 1u) ? 0x0A0Cu : (g_arm.r[14] & ~3u);
             return 15u;
         }
-    case 27720u:
+    case ARM_PC_27720:
         if(room>=7u && ((g_arm_blk_ok[3] & (1u<<3)) || ((!(words[6930]!=0xE5901000u || words[6931]!=0xE3510000u || words[6932]!=0x0A000003u || words[6933]!=0xE2800014u || words[6934]!=0xE1550000u || words[6935]!=0x0A00000Du || words[6936]!=0xEAFFFFF8u)) && ((g_arm_blk_ok[3] |= (1u<<3)), 1)))) {
             /* 64-iter free-slot search loop 0x6C48..0x6C60 */
             unsigned done = 0u;
@@ -3287,7 +3481,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             return done;
         }
         return 0;
-    case 472u:
+    case ARM_PC_472:
         if(room<6u)return 0;
         if(!(g_arm_blk_ok[3] & (1u<<4))) { if(words[118]!=0xE5DF9048u || words[119]!=0xE31900FFu || words[120]!=0x0AFFFFEBu || words[121]!=0x13A09000u || words[122]!=0xE5CF9038u || words[123]!=0xE3A00B49u)return 0; g_arm_blk_ok[3] |= (1u<<4); }
         {
@@ -3303,7 +3497,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 0x01ECu; g_arm.insns += 6u; g_arm.r[15] = 0x01F0u;
             return 6u;
         }
-    case 3576u:
+    case ARM_PC_3576:
         if(room<3u)return 0;
         if(!(g_arm_blk_ok[3] & (1u<<5))) { if(words[894]!=0xE5D68004u || words[895]!=0xE1580003u || words[896]!=0x1A000019u)return 0; g_arm_blk_ok[3] |= (1u<<5); }
         {
@@ -3313,7 +3507,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             *last = 0x0E00u; g_arm.insns += 3u; g_arm.r[15] = (r8 != g_arm.r[3]) ? 0x0E6Cu : 0x0E04u;
             return 3u;
         }
-    case 29556u:
+    case ARM_PC_29556:
         if(room<36u)return 0;
         if(!(g_arm_blk_ok[3] & (1u<<6))) { if(memcmp(words+(0x7374u>>2), kArm111_7374, sizeof(kArm111_7374))!=0)return 0; g_arm_blk_ok[3] |= (1u<<6); }
         {
@@ -3349,7 +3543,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             r3 += r0; g_arm.r[3] = r3;
             *last = 0x7400u; g_arm.r[15] = r3 & ~3u; g_arm.insns += 36u; return 36u;
         }
-    case 2024u:
+    case ARM_PC_2024:
         if(room<19u)return 0;
         if(!(g_arm_blk_ok[3] & (1u<<7))) { if(memcmp(words+(0x07E8u>>2), kArm111_07E8, sizeof(kArm111_07E8))!=0)return 0; g_arm_blk_ok[3] |= (1u<<7); }
         {
@@ -3372,7 +3566,7 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             g_arm.r[0] = r0; g_arm.r[1] = r1; g_arm.r[15] = g_arm.r[14] & ~3u; g_arm.insns += done;
             return done;
         }
-    case 2128u:
+    case ARM_PC_2128:
         if(room<17u)return 0;
         if(!(g_arm_blk_ok[3] & (1u<<8))) { if(memcmp(words+(0x0850u>>2), kArm111_0850, sizeof(kArm111_0850))!=0)return 0; g_arm_blk_ok[3] |= (1u<<8); }
         {
@@ -3397,45 +3591,45 @@ static AICA_FORCEINLINE unsigned arm_native(unsigned p,unsigned room,unsigned *l
             g_arm.r[1] = r1; g_arm.r[2] = r2; g_arm.r[3] = r3; g_arm.r[4] = r4;
             *last = 0x0890u; g_arm.r[15] = (r4 == r2) ? 0x08A8u : 0x0894u; g_arm.insns += 17u; return 17u;
         }
-    case 3428u:
-    case 3432u:
-    case 3496u:
-    case 3500u:
-    case 3504u:
-    case 3508u:
-    case 3512u:
-    case 3516u:
-    case 3520u:
-    case 3524u:
-    case 3528u:
-    case 3536u:
-    case 3560u:
-    case 3696u:
-    case 3708u:
-    case 3712u:
-    case 3716u:
-    case 3732u:
-    case 3748u:
-    case 3800u:
-    case 3816u:
-    case 3876u:
-    case 3892u:
-    case 3908u:
-    case 3920u:
-    case 3936u:
-    case 3948u:
-    case 4004u:
-    case 4480u:
-    case 5068u:
-    case 5540u:
-    case 5620u:
-    case 5676u:
-    case 5760u:
-    case 5772u:
-    case 5792u:
-    case 5864u:
-    case 7264u:
-    case 7360u:
+    case ARM_PC_3428:
+    case ARM_PC_3432:
+    case ARM_PC_3496:
+    case ARM_PC_3500:
+    case ARM_PC_3504:
+    case ARM_PC_3508:
+    case ARM_PC_3512:
+    case ARM_PC_3516:
+    case ARM_PC_3520:
+    case ARM_PC_3524:
+    case ARM_PC_3528:
+    case ARM_PC_3536:
+    case ARM_PC_3560:
+    case ARM_PC_3696:
+    case ARM_PC_3708:
+    case ARM_PC_3712:
+    case ARM_PC_3716:
+    case ARM_PC_3732:
+    case ARM_PC_3748:
+    case ARM_PC_3800:
+    case ARM_PC_3816:
+    case ARM_PC_3876:
+    case ARM_PC_3892:
+    case ARM_PC_3908:
+    case ARM_PC_3920:
+    case ARM_PC_3936:
+    case ARM_PC_3948:
+    case ARM_PC_4004:
+    case ARM_PC_4480:
+    case ARM_PC_5068:
+    case ARM_PC_5540:
+    case ARM_PC_5620:
+    case ARM_PC_5676:
+    case ARM_PC_5760:
+    case ARM_PC_5772:
+    case ARM_PC_5792:
+    case ARM_PC_5864:
+    case ARM_PC_7264:
+    case ARM_PC_7360:
         return arm_noteon111(p, room, last);
     default: return 0;
     }
