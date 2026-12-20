@@ -2,7 +2,9 @@
 
 Native static recompilation port of Sega Dreamcast *Ikaruga* (`T-38706M`, Japanese Retail `V1.002`) targeting **64 MB retail Original Xbox** (733 MHz Pentium III Coppermine + NV2A Direct3D 8 + MCPX APU).
 
-This repository contains the complete source tree merged with the **R113 optimal build**, which achieved **0 / 0 slow frames (`> 55 FPS` on all 12,000 non-disc-read measured frames across all 6 full-playthrough stress scenes in both `m0` and `m3` modes)** on real retail Xbox hardware while maintaining **100% bit-exact parity**.
+[初代 Xbox 安装指南 / Original Xbox setup](https://github.com/liujiny/banjiu/releases/tag/R115)
+
+The **R113 baseline** achieved **0 / 0 slow frames (`> 55 FPS` on all 12,000 non-disc-read measured frames across all 6 full-playthrough stress scenes in both `m0` and `m3` modes)** on real retail Xbox hardware while maintaining **100% bit-exact parity**.
 
 ## Real Retail Xbox Verification (R113)
 
@@ -25,51 +27,74 @@ This repository contains the complete source tree merged with the **R113 optimal
 | `89981` (Ch.5 End) | `m0` / `m3` | 1000 / 1000 | **0 / 0** | `0 / 0` | `16.740 / 16.728 ms` (`59.74 / 59.78 FPS`) | `4.085 / 4.095` | `0.137 / 0.135` | `0.703 / 0.702` |
 | **Total (All 6)** | **`m0` / `m3`** | **6000 / 6000** | **0 / 0** | **`0.00 / 0.00 ms`** | **`18.039 / 18.165 ms` (`55.44 / 55.05 FPS`)** | **`10.247 / 10.246`** | **`0.560 / 0.558`** | **`0.928 / 0.926`** |
 
-## Original Xbox Deployment Guide (`default.xbe`)
+## R115 · 初代 Xbox / Original Xbox
 
-No commercial game assets are included in this repository. Supply your own legally dumped Japanese retail Dreamcast *Ikaruga* (`T-38706M`, `V1.002`) GDI image.
+**首次安装 / First install** — [Banjiu-R115-Setup.zip](https://github.com/liujiny/banjiu/releases/download/R115/Banjiu-R115-Setup.zip)<br>
+已含公开版 XBE、离线生成工具和中英文指南。需要自己转储的日版第三轨。<br>
+Includes the XBE, offline preparation tools and bilingual instructions. Supply your own Japanese retail Track 3 dump.
 
-### 1. Prepare Game Data
+**已有完整安装 / Upgrade** — [default.xbe](https://github.com/liujiny/banjiu/releases/download/R115/default.xbe)<br>
+只替换可执行文件，保留原有数据和存档。<br>
+Replace only the executable. Keep your game data and saves.
 
-1. Extract `1ST_READ.BIN` from Track 3 (expected size `1,027,892 B`, SHA-256 `b3c9a2b98a4893a9de9436618c4bdeea3edaa9d774714ff05f8f47942ed855de`).
-2. Pack Track 3 (~1.18 GB raw) into a compact ~36 MiB `GDP1` sparse-sector container (recommended for Xbox HDD & async GD-ROM prefetch):
-   ```bash
-   python3 tools/pack_gdrom.py "Ikaruga (Japan) (Track 3).bin" ikaruga.gdp
-   ```
+### 1. 准备 / Requirements
 
-### 2. Copy to Xbox HDD
+需要能运行自制 XBE 的初代 Xbox（64 MB 即可）、电脑、Python 3.10 或更新版本，以及自己转储的日版 Dreamcast《斑鸠》T-38706M V1.002。安装包不含原版游戏或存档。<br>
+Use an Original Xbox capable of launching homebrew XBE files (64 MB is enough), a computer with Python 3.10 or newer, and your own dump of the Japanese Dreamcast game T-38706M V1.002. No game data or saves are included.
 
-Place `default.xbe` and the `data/` folder in your Xbox game directory (e.g. `F:\Games\Banjiu\` — on Xbox, `D:\` maps to the folder containing `default.xbe`):
+### 2. 在电脑上生成 / Prepare on your computer
+
+解压整个安装包到可写目录。选择 GDI 镜像中的原始第三轨 BIN（1,185,760,800 字节，每扇区 2352 字节）。请勿选择 .gdi、.7z 或前两轨。<br>
+Extract the entire setup ZIP into a writable folder. Select the raw Track 3 BIN from the GDI dump (1,185,760,800 bytes, 2352 bytes per sector). Do not select the .gdi, .7z or the first two tracks.
+
+Windows：将第三轨 BIN 拖到 prepare_r115.cmd 上。也可在安装包目录打开终端运行下方命令，替换引号内的路径。<br>
+Windows — Drag the Track 3 BIN onto prepare_r115.cmd or run this command in the extracted folder with your own file path.
+
+```sh
+py -3 prepare_r115.py "Ikaruga (Japan) (Track 3).bin"
+```
+
+Linux / macOS：在解压目录运行 / Run in the extracted folder
+
+```sh
+python3 prepare_r115.py "Ikaruga (Japan) (Track 3).bin"
+```
+
+工具会离线生成并校验三个文件。校验失败时请检查版本和镜像完整性。若已有 Banjiu 目录，请先移走或使用 --output Banjiu-new。<br>
+The offline tool creates and verifies three files. If verification fails, check your dump and version. Move an existing Banjiu folder first or use --output Banjiu-new.
+
+### 3. 复制和启动 / Copy and launch
+
+只把生成的 Banjiu 文件夹复制到 Xbox 游戏目录，例如下方结构。用主菜单或文件管理器启动 default.xbe。<br>
+Copy only the generated Banjiu folder to your Xbox games directory as shown below. Launch default.xbe from the dashboard or file manager.
 
 ```text
 F:\Games\Banjiu\
-├── default.xbe
-└── data\
-    ├── 1ST_READ.BIN
-    └── ikaruga.gdp        # or raw track03.bin
+    default.xbe
+    data\1ST_READ.BIN
+    data\ikaruga.gdp
 ```
 
-- **Resolution**: Automatically selects **480p** on 64 MB retail consoles (preserving RAM headroom) and **720p** on 128 MB modded consoles.
-- **VMU Saves & Logs**: Automatically stored in Xbox Title Save directory `E:\UDATA\54520001\` (`U:\`, fallback `T:\`):
-  - `vmu_a1.bin` — 128 KiB Dreamcast VMU image with FATX atomic flush (`.tmp` + `.bak` recovery).
-  - `banjiu.log` / `crash.log` — Runtime diagnostics and crash dump (rotated to `*_prev.log`).
+不要把脚本或完整镜像传到 Xbox。存档由程序管理，通常位于 `E:\UDATA\54520001\`。从已有完整安装升级时，只替换 default.xbe，保留 data 和存档。<br>
+Keep scripts and the disc image on your PC. The game manages saves, normally under `E:\UDATA\54520001\`. To upgrade a working installation, replace only default.xbe and keep your data and saves.
 
-## Controls
+### 4. 操作 / Controls
 
-### Original Xbox Controller (Port 1 & Port 2)
+十字键或左摇杆移动，A 射击，B 或 X 切换极性，Y 或 RT 释放追踪激光，Start 开始或暂停。<br>
+Move with the D-pad or left stick. A fires, B or X switches polarity, Y or RT releases homing lasers, and Start starts or pauses play.
 
-| Xbox Input | Game Action / Function |
-| :--- | :--- |
-| **D-Pad** / **Left Stick** | Move (8-way mapping with 28% radial deadzone; auto-rotates in TATE mode) |
-| **A** | Fire |
-| **B** / **X** | Switch Polarity |
-| **Y** / **Right Trigger (RT)** | Release Homing Laser (`A + B + R`) |
-| **Left Trigger (LT)** | Dreamcast L-Trigger |
-| **Start** | Start / Pause |
-| **Back + White** *(Port 1)* | Cycle Screen Orientation (`YOKO` → `TATE 90°` → `TATE 270°`) |
-| **Back + Black + LT + RT** *(Port 1)* | In-Game Reset (IGR) — flush saves/logs and return to Dashboard |
+1P 手柄 Back + White 切换画面方向，Back + Black + LT + RT 保存并返回主菜单。<br>
+On controller 1, Back + White cycles screen orientation. Back + Black + LT + RT flushes saves and returns to the dashboard.
 
-### PC Reference Build (`banjiu_pc`)
+### 5. 补充说明 / Additional notes
+
+- 64 MB 主机默认 480p，128 MB 主机默认 720p。 / The default is 480p on 64 MB consoles and 720p on 128 MB consoles.
+- LT 对应 Dreamcast 左扳机。竖屏时方向自动旋转。 / LT maps to the Dreamcast left trigger. Movement rotates automatically in TATE mode.
+- 存档文件为 `vmu_a1.bin`，日志为 `banjiu.log` 和 `crash.log`。 / Saves use `vmu_a1.bin`. Diagnostic files are `banjiu.log` and `crash.log`.
+- 手动安装时也可用 `data/track03.bin` 替代 GDP，仍需 `1ST_READ.BIN`。 / For manual installs, raw `data/track03.bin` can replace the GDP. You still need `1ST_READ.BIN`.
+- 如果从仓库运行脚本，先把 R115 发布页的 `default.xbe` 放到 `tools/`。 / When running from this repository, put the R115 release `default.xbe` in `tools/` first.
+
+## PC Reference Build (`banjiu_pc`)
 
 | Keyboard / Gamepad | Game Action |
 | :--- | :--- |
@@ -83,7 +108,15 @@ Launch flags: `--bin <1ST_READ.BIN> --track3 <ikaruga.gdp|track03.bin> [--vmu <v
 
 ## Building from Source
 
-### PC Reference Build (Linux / WSL2 — CMake + Ninja + SDL2 + OpenGL)
+### 5. 补充说明 / Additional notes
+
+- 64 MB 主机默认 480p，128 MB 主机默认 720p。 / The default is 480p on 64 MB consoles and 720p on 128 MB consoles.
+- LT 对应 Dreamcast 左扳机。竖屏时方向自动旋转。 / LT maps to the Dreamcast left trigger. Movement rotates automatically in TATE mode.
+- 存档文件为 `vmu_a1.bin`，日志为 `banjiu.log` 和 `crash.log`。 / Saves use `vmu_a1.bin`. Diagnostic files are `banjiu.log` and `crash.log`.
+- 手动安装时也可用 `data/track03.bin` 替代 GDP，仍需 `1ST_READ.BIN`。 / For manual installs, raw `data/track03.bin` can replace the GDP. You still need `1ST_READ.BIN`.
+- 如果从仓库运行脚本，先把 R115 发布页的 `default.xbe` 放到 `tools/`。 / When running from this repository, put the R115 release `default.xbe` in `tools/` first.
+
+## PC Reference Build (Linux / WSL2 — CMake + Ninja + SDL2 + OpenGL)
 
 ```bash
 cmake -S build -B build_pc -G Ninja
